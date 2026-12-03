@@ -113,7 +113,11 @@ export class BaseEnemy {
     if (this.attackPauseTimer > 0) this.attackPauseTimer -= dt;
     this.onUpdate(dt);
 
+    const levitated = SkillEffectEngine.hasStatus(this, 'LEVITATE');
+    // LEVITATE behaves like STUN for the enemy itself (no move, no attack);
+    // CombatEngine.updateBlocking additionally releases / refuses blocks.
     const stunnedOrFrozen =
+      levitated ||
       SkillEffectEngine.hasStatus(this, 'STUN') ||
       SkillEffectEngine.hasStatus(this, 'FROZEN');
 
@@ -233,8 +237,49 @@ export class BaseEnemy {
   // the idle bob. 0 for ground enemies. Other systems (hit lines, projectiles) can
   // subtract this from y to aim at the visible body instead of the ground point.
   getFloatOffset() {
-    if (!this.isAerial) return 0;
-    return 0.22 + Math.sin(this.animTime * 2.6 + this.bobPhase) * 0.04;
+    const levitated = SkillEffectEngine.hasStatus(this, 'LEVITATE');
+    if (!this.isAerial && !levitated) return 0;
+    const bob = Math.sin(this.animTime * 2.6 + this.bobPhase) * 0.04;
+    return (this.isAerial ? 0.22 : 0) + (levitated ? 0.3 : 0) + bob;
+  }
+
+  // Orbit positions of the LEVITATE stars (flat ellipse around the upper body).
+  getLevitateStars(cx, by, r, count = 4) {
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const a = this.animTime * 3.2 + (i / count) * Math.PI * 2;
+      const twinkle = 0.75 + 0.25 * Math.sin(this.animTime * 9 + i * 1.7);
+      out.push({
+        x: cx + Math.cos(a) * r * 1.45,
+        y: by - r * 0.35 + Math.sin(a) * r * 0.55,
+        front: Math.sin(a) >= 0,
+        size: r * 0.42 * twinkle
+      });
+    }
+    return out;
+  }
+
+  // 4-point sparkle star centred on (x, y).
+  drawSparkle(ctx, x, y, size) {
+    const inner = size * 0.38;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(this.animTime * 2);
+    ctx.fillStyle = '#fde047';
+    ctx.strokeStyle = '#a16207';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const rad = k % 2 === 0 ? size : inner;
+      const ang = (k / 8) * Math.PI * 2 - Math.PI / 2;
+      const px = Math.cos(ang) * rad;
+      const py = Math.sin(ang) * rad;
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   draw(ctx, tileSize) {
@@ -246,14 +291,20 @@ export class BaseEnemy {
 
     ctx.save();
 
-    // Ground shadow (aerial only): stays on the ground, shrinks as the body rises
-    if (this.isAerial) {
-      const scale = 1 - (floatTiles - 0.22) * 2;
+    // Ground shadow (aerial or levitated): stays on the ground, shrinks as the body rises
+    if (floatTiles > 0) {
+      const base = this.isAerial ? 0.22 : 0;
+      const scale = Math.max(0.35, 1 - (floatTiles - base) * 2);
       ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
       ctx.beginPath();
       ctx.ellipse(cx, cy + r * 0.55, r * 0.95 * scale, r * 0.38 * scale, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    // LEVITATE: little stars swirl around the body. The far half of the orbit is
+    // drawn behind the body, the near half in front of it.
+    const stars = SkillEffectEngine.hasStatus(this, 'LEVITATE') ? this.getLevitateStars(cx, by, r) : [];
+    stars.filter(s => !s.front).forEach(s => this.drawSparkle(ctx, s.x, s.y, s.size));
 
     ctx.fillStyle = this.isInvulnerable ? '#f8fafc' : this.isBoss ? '#dc2626' : '#f97316';
     ctx.strokeStyle = this.isBoss ? '#fde047' : '#0f172a';
@@ -263,6 +314,8 @@ export class BaseEnemy {
     ctx.arc(cx, by, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+
+    stars.filter(s => s.front).forEach(s => this.drawSparkle(ctx, s.x, s.y, s.size));
 
     // Name label
     drawNameLabel(ctx, this.name, cx, by, r * 1.75, tileSize * (this.isBoss ? 0.15 : 0.12));

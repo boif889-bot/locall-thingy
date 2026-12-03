@@ -1,7 +1,7 @@
 /**
  * SkillEffectEngine
  * Manages SP generation (PER_SECOND, ON_ATTACK, ON_HIT), MANUAL/AUTO triggers,
- * statuses (SLOW, BIND, STUN, COLD, FROZEN, FRAGILE), timers, and custom map objects.
+ * statuses (SLOW, BIND, STUN, COLD, FROZEN, FRAGILE, LEVITATE), timers, and custom map objects.
  */
 export class SkillEffectEngine {
   static mapObjects = [];

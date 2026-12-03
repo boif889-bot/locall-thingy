@@ -13,7 +13,7 @@ import { Fiammetta } from './operators/fiammetta.js';
 import { Passenger } from './operators/passenger.js';
 import { VioletMizutsuneOrchid } from './operators/violet_mizutsune_orchid.js';
 import { Haruka } from './operators/haruka.js';
-import { Tragodia } from './operators/tragodia.js';
+import { Shu } from './operators/shu.js';
 
 export const OPERATORS = [
   { id: 'gladiia', create: (skill, moduleId) => new Gladiia(skill, moduleId) },
@@ -23,7 +23,7 @@ export const OPERATORS = [
   { id: 'passenger', create: (skill, moduleId) => new Passenger(skill, moduleId) },
   { id: 'violet_mizutsune_orchid', create: (skill, moduleId) => new VioletMizutsuneOrchid(skill, moduleId) },
   { id: 'haruka', create: (skill, moduleId) => new Haruka(skill, moduleId) },
-  { id: 'tragodia', create: (skill, moduleId) => new Tragodia(skill, moduleId) }
+  { id: 'shu', create: (skill, moduleId) => new Shu(skill, moduleId) },
 ];
 
 export const STAGES = [

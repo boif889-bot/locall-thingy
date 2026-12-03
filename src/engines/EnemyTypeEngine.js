@@ -19,7 +19,7 @@ export const ENEMY_RANKS = {
   BOSS: {
     isBoss: true,
     defaultLifeCost: 2,
-    statusImmunities: ['STUN'],
+    statusImmunities: ['STUN', 'LEVITATE'],
     shiftImmune: false
   }
 };

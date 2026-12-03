@@ -107,7 +107,8 @@ export class CombatEngine {
   static canOperatorTargetEnemy(op, enemy) {
     if (!enemy || enemy.isDead) return false;
     if (enemy.isAerial && !op.hitsAerial) return false;
-    if (enemy.isStealth && !enemy.blockedBy) return false;
+    // Levitated enemies are lifted out of their block, so they count as revealed
+    if (enemy.isStealth && !enemy.blockedBy && !SkillEffectEngine.hasStatus(enemy, 'LEVITATE')) return false;
     return op.blockedEnemies.includes(enemy) || this.isTileInOperatorRange(op, enemy.x, enemy.y);
   }
 
@@ -179,7 +180,9 @@ export class CombatEngine {
     for (const op of this.state.operators) {
       const cap = op.getEffectiveBlock();
       op.blockedEnemies = op.blockedEnemies.filter(e =>
-        !e.isDead && !e.cannotBeBlocked && this.distance(op.x, op.y, e.x, e.y) <= 0.65
+        !e.isDead && !e.cannotBeBlocked &&
+        !SkillEffectEngine.hasStatus(e, 'LEVITATE') &&
+        this.distance(op.x, op.y, e.x, e.y) <= 0.65
       );
       while (op.blockedEnemies.length > cap) {
         const released = op.blockedEnemies.pop();
@@ -190,6 +193,11 @@ export class CombatEngine {
     // Assign unblocked ground enemies
     for (const enemy of this.state.enemies) {
       if (enemy.isDead || enemy.cannotBeBlocked) continue;
+      // LEVITATE: lifted off the ground, can't be blocked (and loses any current block)
+      if (SkillEffectEngine.hasStatus(enemy, 'LEVITATE')) {
+        enemy.blockedBy = null;
+        continue;
+      }
       if (enemy.blockedBy && !enemy.blockedBy.isDead &&
           enemy.blockedBy.blockedEnemies.includes(enemy)) {
         continue;

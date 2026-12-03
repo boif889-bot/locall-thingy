@@ -45,7 +45,7 @@ A zero-build, modular **Vanilla JavaScript + HTML5 Canvas** Tower Defense protot
     ├── utils/
     │   └── drawLabel.js        Upright auto-shrinking name labels on shapes
     ├── operators/              1 file per Operator (stats, skills, talents, custom VFX)
-    │                           gladiia, kirin_r_yato, texas_omertosa, fiammetta
+    │                           gladiia, kirin_r_yato, texas_omertosa, fiammetta, haruka
     ├── enemies/                1 file per Enemy / Boss (levels, AI, custom VFX)
     │                           frostnova, shielded_soldier, butcher, hound_pro
     └── stages/                 1 file per Stage (map, waves, CM, gimmicks)
@@ -349,7 +349,7 @@ Layering: `registry` (content catalog) → `main/menu` (UI + loop) → `StageEng
 - Note: `ARTILLERYMAN` preset has `hitsAerial: true`; Fiammetta overrides it to `false` via `traitOverrides`.
 
 ### 11.5 `EnemyTypeEngine`
-- `ENEMY_RANKS`: NORMAL / ELITE (lifeCost 1) · BOSS (`isBoss`, lifeCost 2, immune to `STUN`).
+- `ENEMY_RANKS`: NORMAL / ELITE (lifeCost 1) · BOSS (`isBoss`, lifeCost 2, immune to `STUN` and `LEVITATE`).
 - `ENEMY_TYPES` tags: `GROUND`, `AERIAL` (`isAerial` + `cannotBeBlocked`), `RANGED` (`isRanged`: attacks operators within `attackRange` if not blocked, newest-deployed first), `STEALTH` (`isStealth`), `CASTER` (damageType ARTS).
 - `applyEnemyConfig(enemy, rank, typeList)` — sets `isBoss, statusImmunities, shiftImmune, lifeCost (if unset), isAerial, cannotBeBlocked, isRanged, isStealth, damageType`.
 
@@ -367,6 +367,7 @@ Layering: `registry` (content catalog) → `main/menu` (UI + loop) → `StageEng
 - **Runtime fields:** `x, y, route, waypointIndex, waitTimer, distanceToGoal, blockedBy, attackTimer, isDead, reachedGoal, isInvulnerable, statuses`; `phase` is read by the boss bar if a subclass defines it.
 - **Methods:** `assignRoute`, `computeDistanceToGoal`, `takeDamage` (→ `onFatalDamage`), `update` (statuses → `onUpdate` → move unless blocked/STUN/FROZEN/BIND; SLOW = ×0.5 speed; waypoint `wait` → attack loop), `stepToward` (wall-aware slide / route rejoin), `draw` (circle, label, HP bar).
 - **Hooks:** `onUpdate(dt), onAttack(target), onFatalDamage(attacker, type)`.
+- `getFloatOffset()` lifts the body for AERIAL and for LEVITATE-d enemies (shadow stays on the ground).
 - Default attack: only the blocker (or nearby operators if `RANGED`) takes `dealDamage(this, target, 1.0, damageType)`.
 
 ### 11.8 `BaseStage`
@@ -402,6 +403,7 @@ Layering: `registry` (content catalog) → `main/menu` (UI + loop) → `StageEng
 | id | Class · Archetype | Notable mechanics |
 | :--- | :--- | :--- |
 | `fiammetta` ★ | SNIPER · ARTILLERYMAN (ground-only override) | Constructor `(skill='S3', module=null, potential=0)`. Modules `ART_X` (blockedAtkMult, HP floor, Vigor) / `ART_Y` (ignore 100 DEF, Herald ASPD). All skills ON_ATTACK SP. **S1** Provocate (30s, +75% ATK, range +1 col). **S2** Paenitete (instant: projectile + 5 incendiary marks + big blast). **S3** Reponite (toggle, replaces normal attacks with a barrage at max-range tile; outer/inner radius damage). Talents: Sufferer of Tribulations (HP drains 0.5%/0.1s to a floor), Vigor (ATK% by HP tier, doubled >80%), Herald (ASPD). Local helpers: `burst`, `muzzleFlash`, `launchShot` (projectile with `onArrive`), `strike` (custom damage, DEF-ignore, snapshot ATK). |
+| `haruka` ★ | SUPPORTER · ABJURER | Constructor `(skill='S3', module=null, potential=0)`. Module `BLS_Y` (2 targets, SP-on-pop chance). Runs her OWN attack loop (`attackTimer = 1e6` parks BaseOperator's; `tickRhythm`) so trait heals are 75% ATK and Fleeting Foam shares the attack rhythm. **Bubbles**: per-ally `Map` {pct, snapshot atk, pop timer}; Sanctuary = % damage reduction applied in `modifyAllyIncomingDamage` (enemy sources only); pops 0.5s after a ≥1 dmg hit (deadline stored as a game-clock time `popAt`, using `stageEngine.elapsed` once it is seen advancing, else an own accumulated clock) → Soaring Fireworks heal (+ module SP chance, + S1 pass-on). **S1** +50 ASPD, pop passes bubble to adjacent ally. **S2** toggle skill: 1st activation 24s (via `skills.S2.duration`), later unlimited +30% ATK; every heal also deals 200% Arts to 3 enemies (r 1.7, hits aerial); +1 heal/foam targets. **S3** range/ATK/interval boost, Sanctuary ×1.8, attackers of bubbles get global `LEVITATE` (4s) + 70% ATK/s Arts DoT (`levitateDots`, tied to the status). Bubble visuals = one persistent map object (generation-guarded). |
 | `gladiia` ☆ | (see file) | Aura via `modifyAllyIncomingDamage` (Waves of Ægir); S3 persistent tornado map object; tag-based talents. |
 | `kirin_r_yato` ☆ | (see file) | PASSIVE skill auto-start on deploy; dynamic ATK/ASPD; custom attack rhythm; slash/arc/bolt/trail VFX helpers. |
 | `texas_omertosa` ☆ | (see file) | PASSIVE skill; custom damage wrapper with kill credit. |
@@ -444,6 +446,7 @@ Layering: `registry` (content catalog) → `main/menu` (UI + loop) → `StageEng
 | `COLD` | Attack speed ×0.7; applying COLD again → `FROZEN` |
 | `FROZEN` | Same as STUN (+ cyan box on operators) |
 | `FRAGILE` | Takes ×1.25 damage |
+| `LEVITATE` | Enemy can't move or attack (like STUN), is released from its block and can't be re-blocked, is drawn lifted with a shadow and 4 little stars swirling around it (`BaseEnemy.getLevitateStars` / `drawSparkle`), and counts as revealed if STEALTH. Bosses immune. |
 | *(any other string)* | Stored and timed only; you must react to it yourself |
 
 ### 13.4 Blocking & targeting
