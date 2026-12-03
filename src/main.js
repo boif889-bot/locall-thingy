@@ -1,0 +1,632 @@
+import { StageEngine } from './engines/StageEngine.js';
+import { SkillEffectEngine } from './engines/SkillEffectEngine.js';
+import { ENEMIES, getOperatorEntry, getStageEntry } from './registry.js';
+import { initMenu, showMenu, hideMenu } from './menu.js';
+
+// Register custom enemies (listed in registry.js)
+for (const [id, EnemyClass] of Object.entries(ENEMIES)) {
+  StageEngine.registerEnemy(id, EnemyClass);
+}
+
+// App State
+let currentMode = 'NORMAL';
+let baseSpeed = 1;
+let isPaused = false;
+let stageEngine = null;
+let roster = [];
+let selection = null;   // { stageId, mode, squad: [{ id, skill }] } from the menu
+let inMenu = true;
+
+let deployCandidate = null;     // Operator selected from bottom bar
+let pendingPlacement = null;    // { op, x, y, direction }
+let selectedOperator = null;    // Deployed operator clicked on map
+let tileSize = 84;
+let dragStart = null;
+let summonLevel = 0;
+let summonRoute = null;
+
+// DOM Elements
+const canvas = document.getElementById('game-canvas');
+const ctx = canvas.getContext('2d');
+const arenaContainer = document.getElementById('arena-container');
+
+const stageNameEl = document.getElementById('stage-name');
+const cmBannerEl = document.getElementById('cm-restrictions');
+const dpValueEl = document.getElementById('dp-value');
+const dpBarFillEl = document.getElementById('dp-bar-fill');
+const lifeCounterEl = document.getElementById('life-counter');
+const enemyCounterEl = document.getElementById('enemy-counter');
+const timeScaleEl = document.getElementById('timescale-indicator');
+
+const bossBarEl = document.getElementById('boss-bar-container');
+const bossNameEl = document.getElementById('boss-name');
+const bossHpTextEl = document.getElementById('boss-hp-text');
+const bossHpFillEl = document.getElementById('boss-hp-fill');
+const stageBannerEl = document.getElementById('stage-banner');
+
+const enemySummonBarEl = document.getElementById('enemy-summon-bar');
+const operatorBarEl = document.getElementById('operator-bar');
+const dirSelectorEl = document.getElementById('direction-selector');
+const inspectorEl = document.getElementById('operator-inspector');
+
+function initStage(mode = currentMode) {
+  if (!selection) return;
+  currentMode = mode;
+  selection.mode = mode;
+  const stage = getStageEntry(selection.stageId).create(mode);
+  stageEngine = new StageEngine(stage);
+
+  // Fresh operator instances every time, with the skill locked in at the menu
+  roster = selection.squad.map(({ id, skill, moduleId }) => getOperatorEntry(id).create(skill, moduleId));
+  deployCandidate = null;
+  pendingPlacement = null;
+  selectedOperator = null;
+  isPaused = false;
+
+  const routeNames = Object.keys(stage.routes);
+  summonRoute = routeNames.includes(summonRoute) ? summonRoute : (routeNames[0] || null);
+  summonLevel = 0;
+
+  stageNameEl.textContent = stage.name;
+  updateModeButtons();
+  updateSpeedButtons();
+  updateChallengeBanner();
+  hideDirectionSelector();
+  hideInspector();
+  renderEnemySummonBar();
+  resizeCanvas();
+  renderOperatorBar();
+}
+
+function updateModeButtons() {
+  document.getElementById('btn-mode-normal').classList.toggle('active', currentMode === 'NORMAL');
+  document.getElementById('btn-mode-challenge').classList.toggle('active', currentMode === 'CHALLENGE');
+}
+
+function updateSpeedButtons() {
+  document.getElementById('btn-pause').classList.toggle('active', isPaused);
+  document.getElementById('btn-speed-1x').classList.toggle('active', !isPaused && baseSpeed === 1);
+  document.getElementById('btn-speed-2x').classList.toggle('active', !isPaused && baseSpeed === 2);
+}
+
+function updateChallengeBanner() {
+  const cr = stageEngine.stage.challengeRestrictions;
+  if (currentMode === 'CHALLENGE' && cr) {
+    const parts = [];
+    if (cr.bannedClasses?.length) parts.push(`Banned: ${cr.bannedClasses.join(', ')}`);
+    if (cr.enemyLevelOffset) parts.push(`Enemy Lv +${cr.enemyLevelOffset}`);
+    if (cr.bossStatMultiplier) parts.push('Boss Enhanced');
+    if (cr.enemyStatMultiplier) parts.push('Enemies Enhanced');
+    cmBannerEl.textContent = `CHALLENGE MODE: ${parts.join(' · ')}`;
+    cmBannerEl.classList.remove('hidden');
+  } else {
+    cmBannerEl.classList.add('hidden');
+  }
+}
+
+function getEffectiveTimeScale() {
+  if (!stageEngine || isPaused || stageEngine.status !== 'RUNNING') return 0;
+  // Bullet-time while deploying OR while a deployed operator is selected (skill / retreat)
+  if (deployCandidate || pendingPlacement || (selectedOperator && selectedOperator.isDeployed)) return 0.1;
+  return baseSpeed;
+}
+
+function resizeCanvas() {
+  if (!stageEngine) return;
+  const { cols, rows } = stageEngine.stage;
+  const maxW = arenaContainer.clientWidth - 32;
+  const maxH = arenaContainer.clientHeight - 32;
+  tileSize = Math.max(48, Math.min(110, Math.floor(Math.min(maxW / cols, maxH / rows))));
+  canvas.width = cols * tileSize;
+  canvas.height = rows * tileSize;
+  positionDirectionSelector();
+}
+
+function renderEnemySummonBar() {
+  if (!stageEngine || !stageEngine.stage.summonableEnemies?.length) {
+    enemySummonBarEl.classList.add('hidden');
+    enemySummonBarEl.innerHTML = '';
+    return;
+  }
+
+  enemySummonBarEl.classList.remove('hidden');
+  enemySummonBarEl.innerHTML = '';
+
+  const controls = document.createElement('div');
+  controls.className = 'summon-controls';
+
+  const title = document.createElement('div');
+  title.className = 'summon-title';
+  title.textContent = 'SUMMON ENEMY';
+  controls.appendChild(title);
+
+  const row = document.createElement('div');
+  row.className = 'summon-control-row';
+
+  for (const lv of [0, 1]) {
+    const lvBtn = document.createElement('button');
+    lvBtn.className = `btn${summonLevel === lv ? ' active' : ''}`;
+    lvBtn.textContent = `Lv.${lv}`;
+    lvBtn.addEventListener('click', () => {
+      summonLevel = lv;
+      renderEnemySummonBar();
+    });
+    row.appendChild(lvBtn);
+  }
+
+  const routeNames = Object.keys(stageEngine.stage.routes);
+  if (routeNames.length > 1) {
+    for (const rName of routeNames) {
+      const rBtn = document.createElement('button');
+      rBtn.className = `btn${summonRoute === rName ? ' active' : ''}`;
+      rBtn.textContent = rName.replace('_lane', '').toUpperCase();
+      rBtn.addEventListener('click', () => {
+        summonRoute = rName;
+        renderEnemySummonBar();
+      });
+      row.appendChild(rBtn);
+    }
+  }
+
+  const clearBtn = document.createElement('button');
+  clearBtn.className = 'btn danger';
+  clearBtn.textContent = 'CLEAR';
+  clearBtn.addEventListener('click', () => {
+    stageEngine.clearEnemies();
+  });
+  row.appendChild(clearBtn);
+
+  controls.appendChild(row);
+  enemySummonBarEl.appendChild(controls);
+
+  const cardsWrap = document.createElement('div');
+  cardsWrap.className = 'summon-cards';
+
+  for (const entry of stageEngine.stage.summonableEnemies) {
+    const preview = stageEngine.createEnemyInstance(entry.id, summonLevel);
+    const card = document.createElement('div');
+    card.className = 'enemy-card';
+    card.innerHTML = `
+      <div class="enemy-card-top">
+        <span class="enemy-card-name">${preview.name}</span>
+        <span class="enemy-card-rank ${preview.rank === 'ELITE' ? 'elite' : ''}">${preview.rank}</span>
+      </div>
+      <div class="enemy-card-stats">
+        HP ${preview.maxHp} · ATK ${preview.atk} · DEF ${preview.def} · Wt ${preview.weight}
+      </div>
+      <div class="enemy-card-action">CLICK TO SUMMON (LV.${preview.level})</div>
+    `;
+    card.addEventListener('click', () => {
+      stageEngine.spawnEnemy(entry.id, {
+        level: summonLevel,
+        route: summonRoute
+      });
+    });
+    cardsWrap.appendChild(card);
+  }
+
+  enemySummonBarEl.appendChild(cardsWrap);
+}
+
+// Operator cards are built once per roster and then updated in place.
+// Rebuilding the DOM every HUD sync made the card a brand-new element between
+// mousedown and mouseup, which swallowed fast clicks.
+let opCardCache = new Map(); // op -> { el, costEl, overlayEl }
+
+function buildOperatorBar() {
+  operatorBarEl.innerHTML = '';
+  opCardCache = new Map();
+  for (const op of roster) {
+    const card = document.createElement('div');
+    card.className = 'op-card';
+    card.innerHTML = `
+      <div class="op-card-top">
+        <span class="op-card-name">${op.name}</span>
+        <span class="op-card-cost"></span>
+      </div>
+      <div class="op-card-meta">${op.class} · ${op.archetype}</div>
+      <div class="op-skill-locked">
+        <span>${op.equippedSkill} · ${op.getEquippedSkillConfig()?.trigger ?? 'NONE'}</span>
+        <span class="op-skill-lock-tag">${op.getEquippedModuleConfig()?.name ?? op.equippedModule ?? 'NO MOD'}</span>
+      </div>
+      <div class="op-overlay-tag hidden"></div>
+    `;
+
+    // Decide at click time from live state, not from a stale render
+    card.addEventListener('click', () => {
+      if (!getOperatorCardState(op).disabled) selectOperatorCard(op);
+    });
+
+    operatorBarEl.appendChild(card);
+    opCardCache.set(op, {
+      el: card,
+      costEl: card.querySelector('.op-card-cost'),
+      overlayEl: card.querySelector('.op-overlay-tag')
+    });
+  }
+}
+
+function getOperatorCardState(op) {
+  const effCost = stageEngine.getEffectiveOperatorCost(op);
+  const isBanned = stageEngine.isClassBanned(op.class);
+  const onCooldown = op.redeployRemaining > 0;
+  const isDeployed = op.isDeployed;
+  const canAfford = stageEngine.dp >= effCost;
+  return {
+    effCost, isBanned, onCooldown, isDeployed,
+    disabled: isBanned || onCooldown || isDeployed || !canAfford
+  };
+}
+
+function selectOperatorCard(op) {
+  selectedOperator = null;
+  hideInspector();
+  if (deployCandidate === op) {
+    cancelPlacement();
+  } else {
+    deployCandidate = op;
+    pendingPlacement = null;
+    hideDirectionSelector();
+  }
+  renderOperatorBar();
+}
+
+function renderOperatorBar() {
+  if (!stageEngine) return;
+  if (opCardCache.size !== roster.length || roster.some(op => !opCardCache.has(op))) {
+    buildOperatorBar();
+  }
+
+  for (const op of roster) {
+    const { el, costEl, overlayEl } = opCardCache.get(op);
+    const s = getOperatorCardState(op);
+
+    el.classList.toggle('disabled', s.disabled);
+    el.classList.toggle('selected', deployCandidate === op);
+
+    const costText = String(s.effCost);
+    if (costEl.textContent !== costText) costEl.textContent = costText;
+
+    let tag = '';
+    let color = '';
+    if (s.isBanned) tag = 'BANNED';
+    else if (s.isDeployed) { tag = 'DEPLOYED'; color = '#86efac'; }
+    else if (s.onCooldown) tag = `${op.redeployRemaining.toFixed(1)}s`;
+
+    overlayEl.classList.toggle('hidden', tag === '');
+    if (overlayEl.textContent !== tag) overlayEl.textContent = tag;
+    overlayEl.style.color = color;
+  }
+}
+
+function showDirectionSelector() {
+  dirSelectorEl.classList.remove('hidden');
+  positionDirectionSelector();
+  updateDirectionButtons();
+}
+
+function positionDirectionSelector() {
+  if (!pendingPlacement) return;
+  const rect = canvas.getBoundingClientRect();
+  const arenaRect = arenaContainer.getBoundingClientRect();
+  const cx = rect.left - arenaRect.left + (pendingPlacement.x + 0.5) * tileSize;
+  const cy = rect.top - arenaRect.top + (pendingPlacement.y + 0.5) * tileSize;
+  dirSelectorEl.style.left = `${cx}px`;
+  dirSelectorEl.style.top = `${cy}px`;
+}
+
+function updateDirectionButtons() {
+  if (!pendingPlacement) return;
+  dirSelectorEl.querySelectorAll('.dir-btn').forEach(btn => {
+    btn.classList.toggle('selected', btn.dataset.dir === pendingPlacement.direction);
+  });
+}
+
+function hideDirectionSelector() {
+  dirSelectorEl.classList.add('hidden');
+}
+
+function cancelPlacement() {
+  deployCandidate = null;
+  pendingPlacement = null;
+  hideDirectionSelector();
+  renderOperatorBar();
+}
+
+function confirmPlacement() {
+  if (!pendingPlacement) return;
+  const { op, x, y, direction } = pendingPlacement;
+  if (stageEngine.deployOperator(op, x, y, direction)) {
+    deployCandidate = null;
+    pendingPlacement = null;
+    hideDirectionSelector();
+    renderOperatorBar();
+  }
+}
+
+function hideInspector() {
+  inspectorEl.classList.add('hidden');
+}
+
+function updateInspector() {
+  if (!selectedOperator || !selectedOperator.isDeployed) {
+    hideInspector();
+    return;
+  }
+  inspectorEl.classList.remove('hidden');
+  const op = selectedOperator;
+  const sk = op.getEquippedSkillConfig();
+
+  document.getElementById('insp-name').textContent = op.name;
+  document.getElementById('insp-meta').textContent = `${op.class} · ${op.archetype} (${op.level})${op.equippedModule ? ' · ' + op.equippedModule : ''}`;
+  document.getElementById('insp-hp').textContent = `${Math.ceil(op.hp)}/${op.maxHp}`;
+  document.getElementById('insp-atk').textContent = Math.round(op.atk);
+  document.getElementById('insp-def').textContent = Math.round(op.def);
+  document.getElementById('insp-block').textContent = `${op.blockedEnemies.length}/${op.getEffectiveBlock()}`;
+
+  const skillBtn = document.getElementById('btn-activate-skill');
+  if (sk) {
+    document.getElementById('insp-skill-label').textContent = `${op.equippedSkill} (M${sk.mastery}) · ${sk.trigger}`;
+    if (op.skillActive && sk.toggle) {
+      document.getElementById('insp-sp-text').textContent = 'ACTIVE (toggled)';
+      document.getElementById('insp-sp-fill').style.width = '100%';
+      skillBtn.disabled = false;
+      skillBtn.textContent = 'DEACTIVATE';
+    } else if (op.skillActive) {
+      document.getElementById('insp-sp-text').textContent = `ACTIVE (${op.skillTimer.toFixed(1)}s)`;
+      document.getElementById('insp-sp-fill').style.width = `${(op.skillTimer / (sk.duration || 1)) * 100}%`;
+      skillBtn.disabled = true;
+      skillBtn.textContent = 'SKILL ACTIVE';
+    } else {
+      document.getElementById('insp-sp-text').textContent = `${Math.floor(op.sp)} / ${sk.spCost} SP`;
+      document.getElementById('insp-sp-fill').style.width = `${Math.min(100, (op.sp / sk.spCost) * 100)}%`;
+      const ready = sk.trigger === 'MANUAL' && op.sp >= sk.spCost;
+      skillBtn.disabled = !ready;
+      skillBtn.textContent = sk.trigger === 'AUTO' ? 'AUTO TRIGGER' : ready ? 'ACTIVATE SKILL' : 'CHARGING';
+    }
+  }
+}
+
+// Canvas Input Handling
+function getTileFromPointer(e) {
+  const rect = canvas.getBoundingClientRect();
+  const tx = Math.floor((e.clientX - rect.left) / tileSize);
+  const ty = Math.floor((e.clientY - rect.top) / tileSize);
+  return { tx, ty };
+}
+
+canvas.addEventListener('mousedown', (e) => {
+  if (e.button === 2) {
+    cancelPlacement();
+    selectedOperator = null;
+    hideInspector();
+    return;
+  }
+
+  const { tx, ty } = getTileFromPointer(e);
+
+  if (deployCandidate) {
+    if (stageEngine.canDeployOperatorAt(deployCandidate, tx, ty)) {
+      deployCandidate.x = tx;
+      deployCandidate.y = ty;
+      deployCandidate.direction = 'RIGHT';
+      pendingPlacement = { op: deployCandidate, x: tx, y: ty, direction: 'RIGHT' };
+      dragStart = { x: e.clientX, y: e.clientY };
+      showDirectionSelector();
+    }
+    return;
+  }
+
+  // Select deployed operator on map
+  const clickedOp = stageEngine.operators.find(o => o.x === tx && o.y === ty);
+  selectedOperator = clickedOp || null;
+  if (selectedOperator) updateInspector();
+  else hideInspector();
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (!dragStart || !pendingPlacement) return;
+  const dx = e.clientX - dragStart.x;
+  const dy = e.clientY - dragStart.y;
+  if (Math.hypot(dx, dy) > 18) {
+    const dir = Math.abs(dx) > Math.abs(dy)
+      ? (dx > 0 ? 'RIGHT' : 'LEFT')
+      : (dy > 0 ? 'DOWN' : 'UP');
+    pendingPlacement.direction = dir;
+    pendingPlacement.op.direction = dir;
+    updateDirectionButtons();
+  }
+});
+
+window.addEventListener('mouseup', (e) => {
+  if (!dragStart || !pendingPlacement) return;
+  const dist = Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y);
+  dragStart = null;
+  if (dist > 28) {
+    confirmPlacement();
+  }
+});
+
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// Direction Selector UI Buttons
+dirSelectorEl.querySelectorAll('.dir-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!pendingPlacement) return;
+    pendingPlacement.direction = btn.dataset.dir;
+    pendingPlacement.op.direction = btn.dataset.dir;
+    updateDirectionButtons();
+  });
+});
+
+document.getElementById('btn-confirm-deploy').addEventListener('click', confirmPlacement);
+document.getElementById('btn-cancel-deploy').addEventListener('click', cancelPlacement);
+
+// Inspector Buttons
+document.getElementById('btn-close-inspector').addEventListener('click', () => {
+  selectedOperator = null;
+  hideInspector();
+});
+
+document.getElementById('btn-activate-skill').addEventListener('click', () => {
+  if (selectedOperator) {
+    const sk = selectedOperator.getEquippedSkillConfig();
+    if (sk?.toggle && selectedOperator.skillActive) {
+      SkillEffectEngine.deactivateOperatorSkill(selectedOperator);
+    } else {
+      SkillEffectEngine.activateOperatorSkill(selectedOperator);
+    }
+    updateInspector();
+  }
+});
+
+document.getElementById('btn-retreat-op').addEventListener('click', () => {
+  if (selectedOperator) {
+    stageEngine.retreatOperator(selectedOperator, false);
+    selectedOperator = null;
+    hideInspector();
+    renderOperatorBar();
+  }
+});
+
+// Menu flow
+function startOperation(sel) {
+  selection = sel;
+  inMenu = false;
+  hideMenu();
+  initStage(sel.mode);
+}
+
+function goToMenu() {
+  inMenu = true;
+  stageEngine = null;
+  roster = [];
+  deployCandidate = null;
+  pendingPlacement = null;
+  selectedOperator = null;
+  dragStart = null;
+  hideDirectionSelector();
+  hideInspector();
+  enemySummonBarEl.classList.add('hidden');
+  enemySummonBarEl.innerHTML = '';
+  bossBarEl.classList.add('hidden');
+  stageBannerEl.classList.add('hidden');
+  cmBannerEl.classList.add('hidden');
+  showMenu(selection);
+}
+
+document.getElementById('btn-menu').addEventListener('click', goToMenu);
+
+// Top HUD Controls
+document.getElementById('btn-mode-normal').addEventListener('click', () => initStage('NORMAL'));
+document.getElementById('btn-mode-challenge').addEventListener('click', () => initStage('CHALLENGE'));
+document.getElementById('btn-restart').addEventListener('click', () => initStage(currentMode));
+
+document.getElementById('btn-pause').addEventListener('click', () => {
+  isPaused = !isPaused;
+  updateSpeedButtons();
+});
+
+document.getElementById('btn-speed-1x').addEventListener('click', () => {
+  isPaused = false;
+  baseSpeed = 1;
+  updateSpeedButtons();
+});
+
+document.getElementById('btn-speed-2x').addEventListener('click', () => {
+  isPaused = false;
+  baseSpeed = 2;
+  updateSpeedButtons();
+});
+
+// Keyboard shortcuts for directional placement & pause
+window.addEventListener('keydown', (e) => {
+  if (inMenu) return;
+  if (e.code === 'Space' && !pendingPlacement) {
+    e.preventDefault();
+    isPaused = !isPaused;
+    updateSpeedButtons();
+    return;
+  }
+  if (!pendingPlacement) return;
+  if (e.key === 'ArrowUp' || e.key === 'w') pendingPlacement.direction = 'UP';
+  if (e.key === 'ArrowDown' || e.key === 's') pendingPlacement.direction = 'DOWN';
+  if (e.key === 'ArrowLeft' || e.key === 'a') pendingPlacement.direction = 'LEFT';
+  if (e.key === 'ArrowRight' || e.key === 'd') pendingPlacement.direction = 'RIGHT';
+  if (e.key === 'Enter') { confirmPlacement(); return; }
+  if (e.key === 'Escape') { cancelPlacement(); return; }
+  pendingPlacement.op.direction = pendingPlacement.direction;
+  updateDirectionButtons();
+});
+
+window.addEventListener('resize', resizeCanvas);
+
+// Main Loop
+let lastTime = performance.now();
+let hudSyncTimer = 0;
+
+function gameLoop(now) {
+  const rawDt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+
+  const timeScale = getEffectiveTimeScale();
+  const dt = rawDt * timeScale;
+
+  if (stageEngine) {
+    if (dt > 0) {
+      stageEngine.update(dt);
+      // Tick redeploy cooldowns
+      for (const op of roster) {
+        if (!op.isDeployed && op.redeployRemaining > 0) {
+          op.redeployRemaining = Math.max(0, op.redeployRemaining - dt);
+        }
+      }
+    }
+
+    // Render Canvas
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    stageEngine.draw(ctx, tileSize, {
+      deployCandidate,
+      pendingPreviewOp: pendingPlacement ? pendingPlacement.op : null,
+      selectedOperator
+    });
+
+    // Update HUD
+    dpValueEl.textContent = stageEngine.dp;
+    dpBarFillEl.style.width = `${stageEngine.dpTimer * 100}%`;
+    lifeCounterEl.textContent = stageEngine.life;
+    enemyCounterEl.textContent = stageEngine.stage.endless
+      ? `${stageEngine.enemiesDefeated} (${stageEngine.enemies.length} ON MAP)`
+      : `${stageEngine.enemiesDefeated} / ${stageEngine.getTotalWaves()}`;
+    timeScaleEl.textContent = `TIME: ${timeScale.toFixed(1)}x`;
+
+    const boss = stageEngine.getActiveBoss();
+    if (boss) {
+      bossBarEl.classList.remove('hidden');
+      bossNameEl.textContent = `${boss.name} (Phase ${boss.phase || 1})`;
+      bossHpTextEl.textContent = `${Math.ceil(boss.hp)} / ${boss.maxHp}`;
+      bossHpFillEl.style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
+    } else {
+      bossBarEl.classList.add('hidden');
+    }
+
+    if (stageEngine.status !== 'RUNNING') {
+      stageBannerEl.textContent = stageEngine.status === 'VICTORY' ? 'MISSION ACCOMPLISHED' : 'MISSION FAILED';
+      stageBannerEl.classList.remove('hidden');
+    } else {
+      stageBannerEl.classList.add('hidden');
+    }
+
+    hudSyncTimer += rawDt;
+    if (hudSyncTimer >= 0.15) {
+      hudSyncTimer = 0;
+      renderOperatorBar();
+      updateInspector();
+    }
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+initMenu(startOperation);
+requestAnimationFrame(gameLoop);

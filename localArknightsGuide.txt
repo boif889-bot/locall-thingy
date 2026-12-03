@@ -1,0 +1,502 @@
+# Project Developer Guide — Minimalist Arknights-Style TD
+
+## 1. What This Project Is
+A zero-build, modular **Vanilla JavaScript + HTML5 Canvas** Tower Defense prototype inspired by Arknights. Core combat, skills, and stage rules live in dedicated engines, while every Operator, Enemy/Boss, and Stage is a standalone ES module.
+
+**Visual Style (Canvas 2D):**
+- **Defenders:** Squares
+- **Snipers & Casters:** Directional triangles
+- **Medics:** Circles
+- **Vanguard / Guard / Supporter / Specialist:** Directional diamonds
+- **Enemies / Bosses:** Circles (Bosses are larger with a gold ring and top-screen HP bar)
+- **Overlays & Labels:** Range tiles, HP/SP bars, hit lines, AoE rings, wave route previews, and auto-fitted centered name labels (`drawNameLabel`).
+
+**Running Locally** (required because ES modules fail over `file://` due to CORS):
+- VS Code **Live Server** ("Go Live"), **or**
+- `python -m http.server 8000` in the project root, then open `http://localhost:8000`.
+
+---
+
+## 2. Project Structure
+
+```text
+/
+├── index.html                  HUD, operator/summon bars, direction selector
+├── style.css                   Dark tactical UI styles
+└── src/
+    ├── main.js                 Game loop (dt, timeScale / bullet-time), input,
+    │                           UI binding, skill activation/deactivation
+    ├── menu.js                 Setup screen: squad, skill/module locks, stage/mode,
+    │                           and auto-graded enemy preview (S–E)
+    ├── registry.js             Central catalog of all Operators, Enemies, and Stages
+    ├── engines/
+    │   ├── ArchetypeEngine.js  8 Classes + ~68 Archetype trait presets
+    │   ├── EnemyTypeEngine.js  Enemy Rank (NORMAL/ELITE/BOSS) & Type presets
+    │   ├── CombatEngine.js     Damage (Phys/Arts/True/Heal), blocking, targeting,
+    │   │                       splash, and wall-aware shift physics
+    │   ├── SkillEffectEngine.js SP charging, skill timers, toggled skills, statuses,
+    │   │                       custom timers, and persistent map objects / VFX
+    │   └── StageEngine.js      Grid, pathfinding, wave & sandbox spawning, route
+    │                           indicators, Challenge Mode, DP & life
+    ├── entities/
+    │   ├── BaseOperator.js     Standardized E2 Lv.1 / M1 / Modules base class
+    │   ├── BaseEnemy.js        Multi-level enemy base class, pathing & combat
+    │   └── BaseStage.js        Base class for map grid, routes, waves & CM rules
+    ├── utils/
+    │   └── drawLabel.js        Upright auto-shrinking name labels on shapes
+    ├── operators/              1 file per Operator (stats, skills, talents, custom VFX)
+    │                           gladiia, kirin_r_yato, texas_omertosa, fiammetta
+    ├── enemies/                1 file per Enemy / Boss (levels, AI, custom VFX)
+    │                           frostnova, shielded_soldier, butcher, hound_pro
+    └── stages/                 1 file per Stage (map, waves, CM, gimmicks)
+                                ep10_artillery, practice_arena
+```
+
+---
+
+## 3. Core Design Rule: Keep Unique Content Out of the Engines
+
+**The goal is 1 new file + 1 import + 1 line in `src/registry.js`.**
+
+Do **not** edit `CombatEngine`, `SkillEffectEngine`, or `BaseOperator`/`BaseEnemy` for character-specific mechanics or animations. All custom behavior—passive/toggled skills, custom attack rhythms, damage wrappers, kill triggers, phase revives, projectiles, slashes, and rings—belongs inside that specific Operator's or Enemy's file.
+
+Only edit an engine when introducing a **truly global rule** (like a brand-new status effect that *every* enemy must react to, or a new SP recovery type).
+
+---
+
+## 4. How to Add an Operator
+
+Create `src/operators/<operator_name>.js` extending `BaseOperator`, then register it in `src/registry.js`.
+
+### Step 1: Registration & Constructor Rules
+In `src/registry.js`:
+```js
+import { MyOperator } from './operators/my_operator.js';
+// inside OPERATORS:
+{ id: 'my_operator', create: (skill, moduleId) => new MyOperator(skill, moduleId) }
+```
+- **Default arguments:** `menu.js` calls `create()` with **no arguments** to read class/cost/skills, and with `(skill, moduleId)` when starting a stage. Always default `equippedSkill` and any optional extra args (like `potential = 0`).
+- **Keep `name` short:** It is drawn directly inside the geometric shape via `drawNameLabel`.
+- **Standard baseline:** E2 Lv.1 stats, Mastery 1 (M1 / rank 8) skills (`S1`, `S2`, `S3`), and Stage 3 modules.
+
+### Step 2: Config, Archetype & Modules
+`BaseOperator` merges traits in this order:
+`Class Defaults` → `Archetype Flags` → `Module Upgrades` → `traitOverrides`
+
+- **Archetype:** Pick an existing preset in `ArchetypeEngine.js` (e.g., `HOOKMASTER`, `EXECUTOR`, `ARTILLERYMAN`). If your branch has unique flags from existing ones, use `traitOverrides` in the operator config rather than bloating `ArchetypeEngine.js` unless you need a shared preset.
+- **Modules:** Pass `modules: { MOD_X: { name, stats: { hp, atk, def, res, block, cost, attackInterval }, moduleUpgrades: { ... } } }`.
+  - `stats` are additive.
+  - `moduleUpgrades` are merged directly onto `this`, so you can override both engine flags (e.g. `redeployTime`, `refundDPOnRetreat`) and custom talent variables (just initialize defaults with `this.myTalentVal ??= ...` *after* `super()`).
+- **Tags:** Pass `tags: ['ABYSSAL_HUNTER']` for faction/group-based talents.
+
+### Step 3: Lifecycle Hooks (in `BaseOperator`)
+- `onDeploy()` — Apply `initSp` here (the engine zeroes `sp` on deploy), initialize per-deployment talent state, or start `PASSIVE` skills.
+- `update(dt, stageEngine)` — Cache `this.stageEngine = stageEngine` if you need to edit DP/life later. Recompute dynamic stats before calling `super.update(dt, stageEngine)`.
+- `onAttack(primaryTarget)` — Custom attack hits, multi-hits, projectiles, or status application.
+- `onSkillStart()`, `onSkillTick(dt)`, `onSkillEnd()` — Skill startup/loop/cleanup.
+- `onRetreat()` — **Important:** Retreat and death do **not** call `onSkillEnd()`. Always reset temporary skill changes (swapped range, modified attack intervals, active timers) in **both** `onDeploy()` and `onRetreat()`.
+- `onFatalDamage(attacker, damageType)` — Return `true` to prevent death (e.g., undying/revive talents).
+- `modifyAllyIncomingDamage(ally, amount, attacker, damageType)` — Aura hook called on every deployed operator when any ally takes damage; return the modified damage amount.
+- `draw(ctx, tileSize)` — Call `super.draw(...)`, then draw custom pips, charge dots, or passive duration bars.
+
+### Step 4: Recipes for Unique Operator Mechanics (1-File Patterns)
+
+1. **Passive Skills (Auto-start on deploy):** *(Ref: `kirin_r_yato.js`, `texas_omertosa.js`)*
+   - Set `spType: 'PASSIVE', spCost: 0, trigger: 'PASSIVE', duration: N`.
+   - In `onDeploy()`, set `this.skillActive = true; this.skillTimer = N; this.onSkillStart();`. `SkillEffectEngine` will still tick `skillTimer`, call `onSkillTick(dt)`, and call `onSkillEnd()`, while hiding the default SP bar (`spCost: 0`). Draw your own duration bar in `draw()`.
+
+2. **Toggled Skills (On/Off by player):** *(Ref: `fiammetta.js` S3)*
+   - Set `trigger: 'MANUAL', toggle: true, duration: 1e9` (use `1e9`, not `Infinity`, so SP/duration bar math never produces `NaN`).
+   - Clicking **DEACTIVATE** in the UI calls `SkillEffectEngine.deactivateOperatorSkill(op)`, which zeroes SP and calls `onSkillEnd()`.
+
+3. **SP Types:**
+   - Built-in: `'PER_SECOND'` (Auto), `'ON_ATTACK'` (Offensive), `'ON_HIT'` (Defensive).
+   - For custom recovery (e.g., SP on kill), manually add to `this.sp` inside your own hooks (clamped to `spCost`).
+
+4. **Dynamic ATK / ASPD Buffs & Custom Attack Rhythms:** *(Ref: `kirin_r_yato.js`)*
+   - Store `this.baseAtk` and `this.baseInterval` after `super()`, then recompute `this.atk` and `this.attackInterval` every frame at the top of `update()` before `super.update()`.
+   - To replace normal attacks during a skill, set `this.attackTimer = 1e6` every frame while active and run your own timer in `update()`. In `onSkillEnd()`, restore `this.attackTimer` (to `0` or your remaining cooldown).
+
+5. **Dynamic Redeploy Time:**
+   - Define `get redeployTime()` / `set redeployTime(v)` backed by `this._redeployTime` so `ArchetypeEngine` setup still works while allowing runtime adjustments (e.g., first redeploy free, or `-20%` after a kill).
+
+6. **Custom Damage Paths, Snapshots & Kill Credit:** *(Ref: `fiammetta.js`, `texas_omertosa.js`)*
+   - `CombatEngine.dealDamage` always draws a straight hit line. If you are firing projectiles or custom multi-hits, call `CombatEngine.computeDamage(rawAmount, target, damageType)` + `target.takeDamage(dmg, this, damageType)` inside your own wrapper method.
+   - Snapshot `this.atk` when a projectile is launched, not when it lands.
+   - To ignore DEF/RES cleanly without engine edits, temporarily adjust `target.def` / `target.res` around `computeDamage` and restore it immediately after.
+   - Check `if (target.isDead)` right after `takeDamage` inside your wrapper to trigger on-kill talents.
+
+### Step 5: Custom Operator Animations & VFX (1-File Patterns)
+`CombatEngine.spawnVisualEffect` only supports basic `'LINE'` and `'RING'` effects. **Put all rich VFX inside your operator file** using `SkillEffectEngine.spawnMapObject`:
+
+```js
+SkillEffectEngine.spawnMapObject({
+    duration: 0.4,
+    delay: 0, // optional start delay
+    onTick(dt, obj) { /* optional logic, obj.elapsed tracks time */ },
+    onDraw(ctx, tileSize, obj) {
+        // Draw slashes, arcs, lightning, reticles, or bullets using obj.elapsed / obj.duration
+    }
+});
+```
+- **Melee slashes / arcs / streaks:** See `slashFx`, `crossFx`, `arcFx`, `boltFx`, `trailFx` in `kirin_r_yato.js`.
+- **Projectiles with travel time:** Spawn a map object (see `launchShot` in `fiammetta.js`) that tracks or flies to `(tx, ty)` and executes damage + burst VFX inside its `onArrive` callback.
+- **Persistent field effects:** Spawn a map object with `onTick` to apply periodic damage/slows/pulls (see Gladiia's S3 tornado in `gladiia.js`), and remove/collapse it in `onRetreat()`.
+
+---
+
+## 5. How to Add an Enemy / Boss
+
+Create `src/enemies/<enemy_name>.js` extending `BaseEnemy`, then register it in `src/registry.js`.
+
+### Step 1: Registration & Constructor Rules
+In `src/registry.js`:
+```js
+import { MyEnemy } from './enemies/my_enemy.js';
+// inside ENEMIES:
+my_enemy: MyEnemy,
+```
+- **Constructor contract:** Must accept `(level = 0)` with **no stage context**, because `menu.js` instantiates enemies directly to compute the stage preview grades.
+- **Keep `name` short:** Rendered inside the enemy's circle and on preview cards.
+
+### Step 2: Enemy Configuration
+- `rank`: `'NORMAL'`, `'ELITE'`, or `'BOSS'` (Bosses get the top HP bar and standard boss immunities).
+- `type`: Array of tags — e.g. `['GROUND', 'RANGED', 'CASTER', 'STEALTH', 'AERIAL']`.
+- `levels`: Dictionary `{ 0: { hp, atk, def, res }, 1: { ... } }` for normal and Challenge Mode scaling.
+- `weight`: Shift resistance (default `1`). Compare against shift `forceLevel` (`1` slight, `2` moderate, `3` significant).
+- `race`: Optional tag (`SEA_MONSTER`, `SARKAZ`, `DRONE`, `INFECTED_CREATURE`, `POSSESSED`, `ARTS_CREATION`, `APPARITION`, `MACHINA`, `WILD_BEAST`, `COLLAPSAL`, `ORIGINIUM_CREATION`).
+
+### Step 3: Unique Mechanics & Animations (1-File Patterns)
+Put all boss/enemy gimmicks inside the enemy's own file:
+- `onUpdate(dt)` — Runs **before** base movement. **Always call `super.onUpdate(dt)`** unless completely replacing movement. Use this for:
+  - Custom movement/teleports or speed changes.
+  - Custom AoE/ranged skills (enemies without `'RANGED'` only attack whoever blocks them, so special skills belong in `onUpdate`).
+  - Applying statuses to operators (`STUN`, `FROZEN`, `COLD` — `BaseOperator` already reacts to these).
+- `onAttack(target)` — Trigger secondary effects, debuffs, or splash on attack.
+- `onFatalDamage(attacker, damageType)` — Return `true` to intercept death for **multi-phase boss revives**, invulnerability windows, or phase-transition bursts (see `frostnova.js`).
+- `draw(ctx, tileSize)` + `SkillEffectEngine.spawnMapObject(...)` — Draw phase auras, warning telegraphs, or custom attack animations right from the enemy file.
+
+> **Known limitation for enemies:** `BaseEnemy.update` does not currently receive `StageEngine`, so an enemy cannot directly spawn minions or drain stage DP/life without a 1-line engine update (see Section 8).
+
+---
+
+## 6. How to Add a Stage
+
+Create `src/stages/<stage_name>.js` extending `BaseStage`, then register it in `src/registry.js`.
+
+```js
+import { MyStage } from './stages/my_stage.js';
+// inside STAGES:
+{ id: 'my_stage', description: '...', create: (mode) => new MyStage(mode) }
+// Add supportsChallenge: false if there is no Challenge Mode
+```
+
+### Key Stage Properties
+- **`grid`**: 2D array of tile codes:
+  - `0` = Wall (impassable, undeployable)
+  - `1` = Ground (walkable, melee deployable)
+  - `2` = High Ground (ranged deployable, blocks ground shift)
+  - `8` = Red Box (walkable spawn)
+  - `9` = Blue Box (walkable defense goal)
+- **`routes`**: Named arrays of `{ x, y, wait }` waypoints (`wait` pauses the enemy in seconds).
+- **`waves`**: Array of `{ time, enemyId, level, route }`. `StageEngine` automatically draws per-wave route indicators `waveIndicatorLead` seconds (default `3.0`, `0` to disable) before each wave spawns.
+- **Challenge Mode:** Set `sealedTiles` and `challengeRestrictions`:
+  - `bannedClasses: ['DEFENDER', ...]`
+  - `dpCostMultiplier: { GLOBAL: 1.0, GUARD: 1.5 }`
+  - `sealedTiles: [{ x, y }]`
+  - `enemyLevelOffset: 1`
+  - `enemyStatMultiplier: { hp: 1.25, atk: 1.2 }` / `bossStatMultiplier: { hp: 1.3, atk: 1.2 }`
+- **Sandbox / Practice Options:**
+  - `endless: true` — Disables automatic Victory/Defeat.
+  - `summonableEnemies: [{ id: 'butcher', defaultLevel: 0 }, ...]` — Enables the bottom summon bar.
+- **Stage Gimmicks:** Override `onStageStart(engine)`, `onStageTick(dt)`, and `onDrawOverlay(ctx, tileSize)`.
+
+*(Note: Any unregistered `enemyId` in `waves` falls back to `StageEngine.createFallbackEnemy`, which is also used by the menu preview.)*
+
+---
+
+## 7. How to Add "New Anything" (Extending the Core)
+
+Use this checklist before touching any engine file:
+
+| What you want to add | Where it goes | Notes |
+| :--- | :--- | :--- |
+| **New Archetype** | `src/engines/ArchetypeEngine.js` | Add a preset under `ARCHETYPES` using existing flags (`hitsAerial`, `splashRadius`, `cannotBlock`, `blocksOnlyDuringSkill`, `healsElemental`, `refundDPOnRetreat`, `dpDrainInterval`, `redeployTime`, `unhealableByAllies`, etc.). Only edit `BaseOperator`/`CombatEngine` if inventing a brand-new flag. |
+| **New Status Effect** | `SkillEffectEngine.js` (storage is automatic) + target entity | `applyStatus` / `hasStatus` accept **any** string name and respect `statusImmunities`. However, **effects** are only built-in for `SLOW`, `BIND`, `STUN`, `COLD` (stacks into `FROZEN`), `FROZEN`, and `FRAGILE`. For a new effect: compose existing ones (e.g., Sleep = `STUN`), handle it inside a specific enemy's `onUpdate`, or add a reaction in `BaseEnemy`/`BaseOperator`/`CombatEngine` if it must affect all units globally (e.g., making `SILENCE` disable enemy abilities). |
+| **New SP Type** | `SkillEffectEngine.js` | Only `PER_SECOND`, `ON_ATTACK`, and `ON_HIT` tick automatically. Custom SP rules (e.g., SP on enemy death) can be faked in an operator file by incrementing `this.sp`, or added cleanly in `SkillEffectEngine`. |
+| **New Tile Type** | `StageEngine.js` + `CombatEngine.js` | Visual-only gimmicks can use `stage.onDrawOverlay`. New terrain codes require updating `StageEngine.draw` (codes `0,1,2,8,9`) and `CombatEngine.isWalkableTile` (currently `1,8,9`). |
+| **New Enemy Race** | `BaseEnemy` / operator talents | Just set `race: 'MY_RACE'` on the enemy and check `target.race === 'MY_RACE'` in operator logic. |
+
+---
+
+## 8. Known Engine Gaps (One-Time Edits If Needed Later)
+
+These features do not exist yet and would require a small, one-off engine change when you decide to support them:
+1. **Enemies affecting the stage (minions, DP/life drain):** Pass `engine: this` into `CombatEngine.init({...})` inside `StageEngine`'s constructor so enemies can read `CombatEngine.state.engine`.
+2. **Player-targeted skills (pick a tile/direction on activation):** Manual skills currently fire instantly from the inspector button; adding target selection requires a UI mode in `main.js`.
+3. **Summons / Tokens:** No summoned-unit entity type exists yet (a map object can attack via `CombatEngine`, but cannot block, be targeted, or be healed).
+4. **Global on-kill / aggro hooks:** There is no global "enemy killed by X" event (only self-wrapped damage gives kill credit), and enemies only attack their blocker (no taunt/aggro weight system).
+5. **Exposing Potentials in the menu:** Operators can accept `potential` in their constructor, but `menu.js` currently only passes `(skill, moduleId)`.
+
+---
+
+## 9. Core Combat Quick Reference
+
+- **Physical Damage:** `max(raw * 0.05, raw - def)`
+- **Arts Damage:** `max(raw * 0.05, raw * (1 - res / 100))`
+- **True Damage:** `raw` (ignores DEF/RES)
+- **Targeting Priority:** Blocked enemies first → Aerial priority (if enabled) → Closest to Blue Box. Respects `STEALTH` (untargetable unless blocked) and `AERIAL` (requires `hitsAerial`).
+- **Shift Physics (`CombatEngine.applyShift`):** Compares `forceLevel` vs `target.weight`, breaks block, and collides ground enemies with Walls (`0`), High Ground (`2`), and map borders (sub-stepped with wall sliding; aerial enemies ignore terrain).
+- **Menu Enemy Grades:** Relative to the max stat across all registered enemies (with `STAT_FLOORS` in `menu.js` so small rosters stay balanced), adjusted live by Challenge Mode's `enemyLevelOffset` and stat multipliers.
+
+---
+---
+
+# PART B — QUICK REFERENCE INDEX (for pasting into a new chat instead of uploading every file)
+
+> **How to use:** Upload only this guide + the file(s) you are actually changing. Everything below lists what exists, where it lives, and how the files talk to each other.
+> **How to maintain:** When you add something, add ONE line to the matching list below (and to Section 2's tree / Section 12's catalog if it is a new file).
+> Legend: ★ = read in full when this index was written. ☆ = NOT re-read (described from Part A / registry only) — verify before relying on details.
+
+---
+
+## 10. File Relationships (who imports / calls whom)
+
+### 10.1 Import graph
+```text
+index.html ──<script type=module>──▶ src/main.js
+main.js      ▶ StageEngine, SkillEffectEngine, registry (ENEMIES, getOperatorEntry, getStageEntry), menu (initMenu/showMenu/hideMenu)
+menu.js      ▶ registry (OPERATORS, STAGES, ENEMIES, getStageEntry), StageEngine (createFallbackEnemy only)
+registry.js  ▶ every operators/*, enemies/*, stages/* file
+StageEngine  ▶ BaseEnemy, CombatEngine, SkillEffectEngine
+BaseOperator ▶ ArchetypeEngine, CombatEngine, SkillEffectEngine, drawLabel
+BaseEnemy    ▶ EnemyTypeEngine, CombatEngine, SkillEffectEngine, drawLabel
+CombatEngine ▶ SkillEffectEngine
+operators/*  ▶ BaseOperator (+ CombatEngine, SkillEffectEngine as needed)
+enemies/*    ▶ BaseEnemy (+ CombatEngine, SkillEffectEngine as needed)
+stages/*     ▶ BaseStage
+No imports:  SkillEffectEngine, ArchetypeEngine, EnemyTypeEngine, BaseStage, drawLabel
+```
+Layering: `registry` (content catalog) → `main/menu` (UI + loop) → `StageEngine` (match state) → `Base*` entities → engines (rules) → utils.
+
+### 10.2 One-line role of each file
+| File | Role |
+| :--- | :--- |
+| `index.html` ★ | Static DOM shell: top HUD, `#game-canvas`, direction selector, operator inspector, summon bar, bottom HUD (DP + operator cards), `#menu-screen`. Loads `src/main.js`. |
+| `style.css` ★ | Dark tactical theme; sections: buttons, HUD, arena/overlays, direction pad, inspector, bottom HUD/op cards, setup menu, filter chips, summon bar, enemy cards, enemy grade colors (`.g-S`…`.g-E`). |
+| `main.js` ★ | Game loop, bullet-time, input (click/drag/keyboard), HUD sync, operator bar, summon bar, inspector, menu ↔ stage flow. Only file that touches gameplay DOM. |
+| `menu.js` ★ | Setup screen: squad (max 12), per-operator skill + module lock, stage + mode, enemy preview with S–E grades; persists to localStorage; returns a `selection` to `main.js`. |
+| `registry.js` ★ | Single catalog: `OPERATORS[]`, `STAGES[]`, `ENEMIES{}` + `getOperatorEntry/getStageEntry`. The ONLY place new content is wired in. |
+| `StageEngine.js` ★ | One match: DP, life, waves, spawning, deploy/retreat, Challenge Mode rules, win/loss, route indicators, map drawing, per-frame update order. |
+| `CombatEngine.js` ★ | Static rules: damage formulas, heal, AoE, targeting, blocking, shift physics, terrain collision, simple VFX (LINE/RING). Holds shared `state`. |
+| `SkillEffectEngine.js` ★ | SP gain, skill activate/deactivate/tick/end, statuses, global timers, map objects (custom VFX/fields). |
+| `ArchetypeEngine.js` ★ | `CLASSES`, `ARCHETYPES`, `DEFAULT_TRAIT_FLAGS`, `applyArchetype`, `canDeployOnTile`. |
+| `EnemyTypeEngine.js` ★ | `ENEMY_RANKS`, `ENEMY_TYPES`, `applyEnemyConfig`. |
+| `BaseOperator.js` ★ | Operator stats/modules, block, range rotation, auto-attack/heal loop, hooks, drawing. |
+| `BaseEnemy.js` ★ | Enemy stats by level, route movement + wall sliding, attack loop, hooks, drawing. |
+| `BaseStage.js` ★ | Plain data holder + 3 gimmick hooks + `getTile`. |
+| `drawLabel.js` ★ | `drawNameLabel` — auto-fit upright text on shapes. |
+| `fiammetta.js` ★ | Reference operator: projectiles, toggle skill, talents, rich VFX helpers. |
+| `butcher.js` ★ | Reference minimal enemy (data only, no custom code). |
+| `gladiia.js`, `kirin_r_yato.js`, `texas_omertosa.js` ☆ | Reference operators (aura / passive skills / custom attack rhythm / on-kill) — see Part A recipes. |
+| `frostnova.js` ☆ | Reference multi-phase boss (`onFatalDamage`, sets `phase`). |
+| `shielded_soldier.js`, `hound_pro.js` ☆ | Regular enemies. |
+| `ep10_artillery.js`, `practice_arena.js` ☆ | Stages (practice arena = endless sandbox with `summonableEnemies`). |
+
+### 10.3 Runtime flow
+1. `index.html` loads `main.js` → registers `ENEMIES` into `StageEngine.enemyRegistry` → `initMenu(startOperation)`.
+2. Menu builds metadata instances via `entry.create()` (no args) and `stageEntry.create(mode)`; saves to `localStorage['td-menu-selection-v1']`.
+3. START → `selection = { stageId, mode, squad:[{id, skill, moduleId}] }` → `main.initStage()` creates `new StageEngine(stage)` and fresh operators via `create(skill, moduleId)`.
+4. `StageEngine` constructor: copies stage data, `CombatEngine.init({operators, enemies, stage, effects})`, `SkillEffectEngine.reset()`, `stage.onStageStart(this)`.
+5. Each frame (`gameLoop`): `dt = min(0.05, realDt) × timeScale` → `stageEngine.update(dt)` → main ticks operator `redeployRemaining` → `stageEngine.draw(...)` → HUD refresh (op bar + inspector every 0.15 s).
+6. `StageEngine.update(dt)` order: elapsed → passive DP (+1/s, cap 99) → spawn due waves → `stage.onStageTick(dt)` → `SkillEffectEngine.update(dt)` (timers, map objects) → `CombatEngine.updateBlocking()` → operators `update` (dead ones retreat) → enemies `update` (leak = life loss, dead = defeated) → `CombatEngine.updateEffects(dt)` → win/loss check.
+7. `StageEngine.draw` order: tiles (+sealed X, deploy highlights) → range overlay → wave route indicators → operators → deploy preview → enemies → `SkillEffectEngine.draw` → `CombatEngine.drawEffects` → `stage.onDrawOverlay`.
+
+---
+
+## 11. Function / Property Index by File
+
+### 11.1 `StageEngine` (static + instance)
+- **Static:** `enemyRegistry` (Map), `registerEnemy(id, Class)`, `createFallbackEnemy(id, level)` (Lv0 hp1600/atk240/def80, Lv1 hp2200/atk300/def110; used for unregistered ids + menu).
+- **State:** `stage, elapsed, dp, dpTimer, life, operators[], enemies[], spawnedWaveIndices, enemiesDefeated, enemiesLeaked, deployCounter, status ('RUNNING'|'VICTORY'|'DEFEAT'), waveIndicatorLead`.
+- **Rules:** `getTotalWaves`, `getEffectiveOperatorCost(op)` (CM: `ceil(cost × GLOBAL × classMult)`), `isClassBanned`, `isTileSealed(x,y)` (stage + CM sealed tiles), `canDeployOperatorAt(op,x,y)` (not banned/sealed/occupied + `op.canDeployOnTile`).
+- **Operators:** `deployOperator(op,x,y,dir)` (spends DP, resets hp/sp/skill/blocks/statuses, `onDeploy`), `retreatOperator(op, wasDefeated)` (frees blocked enemies, sets `redeployRemaining`, refunds `floor(deployedCost × refundDPOnRetreat)` DP unless defeated, `onRetreat`).
+- **Enemies:** `createEnemyInstance(id, baseLevel)` (registry lookup or fallback; applies CM level offset + `enemyStatMultiplier`/`bossStatMultiplier`), `spawnEnemy(id,{level,route})`, `spawnEnemyFromWave(wave)`, `clearEnemies()`, `getActiveBoss()`.
+- **Loop/Draw:** `update(dt)`, `getUpcomingWaveIndicators()`, `drawWaveIndicators(ctx,ts)` (colored dashed route per route name, arrows, wait-rings, label `WAVE n · ENEMY · t s`), `draw(ctx, tileSize, uiState)` (`uiState`: `deployCandidate, pendingPreviewOp, selectedOperator`).
+- Endless stages: no win/loss; life resets to max when it hits 0.
+
+### 11.2 `CombatEngine` (all static)
+- **State:** `state {operators, enemies, stage, effects}`, `init(ref)`.
+- **Damage:** `computeDamage(raw, target, type)` (includes FRAGILE ×1.25), `dealDamage(attacker, target, atkMult, type)` (+ LINE VFX), `dealFlatDamage(target, amount, type='TRUE')`, `dealAreaDamage({x,y,radius,amount,type,hitsAllies,hitsEnemies})` (+ RING VFX), `heal(healer, target, mult)` (respects `unhealableByAllies`), `getFragileMultiplier`.
+- **Queries:** `distance`, `isTileInOperatorRange`, `canOperatorTargetEnemy` (aerial needs `hitsAerial`; stealth needs to be blocked), `getEnemiesInRange(op,max)` (sort: blocked → aerial-priority → nearest to goal), `getPrimaryTarget`, `getEnemiesInRadius(x,y,r,includeAerial)`, `getOperatorsInRadius`, `getHighestBlockOperator`, `getHealTargetsInRange(op,max)` (lowest HP% first).
+- **Blocking:** `updateBlocking()` — releases blocks if dead/unblockable/dist > 0.65 or over cap; assigns new blocks at dist ≤ 0.55 (first operator with free capacity).
+- **Shift:** `applyShift(target, dirOrPointOrVector, forceLevel=1)` — accepts `'UP'|'DOWN'|'LEFT'|'RIGHT'`, `{dx,dy}` or `{x,y}` (pull toward). `net = force − weight`; `net ≤ −2` = immune; `net < 0` = 0.15 tiles; else `0.4 + net×0.45`. `shiftImmune` blocks it. Hard shift (≥0.4) breaks block. Ground units sub-step with wall sliding.
+- **Terrain:** `isWalkableTile` (1,8,9 only), `getCollisionRadius` (boss 0.3 / 0.2), `isPositionClear`.
+- **VFX:** `spawnVisualEffect(kind,data)` (`'LINE'`, `'RING'` only), `updateEffects`, `drawEffects`.
+
+### 11.3 `SkillEffectEngine` (all static)
+- **Storage:** `mapObjects[]`, `timers[]`, `reset()`.
+- **Map objects:** `spawnMapObject({duration, onTick(dt,obj), onDraw(ctx,ts,obj), ...custom})` (auto-removed after `duration`; `obj.elapsed` available), `update(dt)`, `draw(ctx,ts)`.
+- **Timers:** `setTimer(seconds, callback)`.
+- **Statuses:** `applyStatus(entity, type, duration)` (ignores `statusImmunities`; keeps max duration; COLD applied while COLD → becomes FROZEN), `hasStatus`, `updateEntityStatuses(entity, dt)`.
+- **Skills:** `updateOperatorSkill(op, dt)` (ticks active skill timer → `onSkillTick`/`onSkillEnd`; PER_SECOND SP; AUTO trigger), `onOperatorAttack(op)` (ON_ATTACK +1 SP), `onOperatorHit(op)` (ON_HIT +1 SP), `activateOperatorSkill(op)` (instant skill when `duration === 0`: start+end same frame), `deactivateOperatorSkill(op)` (only if `toggle: true`).
+
+### 11.4 `ArchetypeEngine`
+- `CLASSES` (deployType, defaultDamageType, color) · `DEFAULT_TRAIT_FLAGS` · `ARCHETYPES` · `applyArchetype(op, class, archetype, moduleUpgrades, overrides)` · `canDeployOnTile(op, tile)` (tile 1 = MELEE/BOTH, tile 2 = RANGED/BOTH).
+- **Trait flags:** `deployTypeOverride, damageType, hitsAerial, prioritizeAerial, attackTargetCount (n | 'BLOCK_COUNT' | 'ALL_IN_RANGE'), splashRadius, blocksOnlyDuringSkill, canAttackOnlyDuringSkill, cannotBlock, healsElemental, refundDPOnRetreat, dpDrainInterval, redeployTime, unhealableByAllies`.
+- **Classes (8):** VANGUARD, GUARD, DEFENDER, SNIPER, CASTER, MEDIC, SUPPORTER, SPECIALIST.
+- **Archetypes:** VANGUARD(5) PIONEER CHARGER TACTICIAN STANDARD_BEARER AGENT · GUARD(14) DREADNOUGHT CENTURION LORD ARTS_FIGHTER INSTRUCTOR BRAWLER MUSHA SOLOBLADE SWORDMASTER REAPER LIBERATOR CRUSHER EARTHSHAKER PRIMAL_GUARD · DEFENDER(8) PROTECTOR GUARDIAN JUGGERNAUT ARTS_PROTECTOR DUELIST FORTRESS SENTINEL_PROTECTOR PRIMAL_PROTECTOR · SNIPER(9) MARKSMAN ARTILLERYMAN DEADEYE HEAVYSHOOTER SPREADSHOOTER FLINGER BESIEGER HUNTER LOOPSHOOTER · CASTER(9) CORE_CASTER SPLASH_CASTER BLAST_CASTER CHAIN_CASTER MECH_ACCORD PHALANX_CASTER MYSTIC_CASTER PRIMAL_CASTER SHAPER_CASTER · MEDIC(7) ST_MEDIC MEDIC MULTI_TARGET_MEDIC THERAPIST WANDERING_MEDIC INCANTATION_MEDIC CHAIN_MEDIC · SUPPORTER(7) DECEL_BINDER HEXER SUMMONER BARD ABJURER ARTIFICER RITUALIST · SPECIALIST(10) EXECUTOR PUSH_STROKER HOOKMASTER AMBUSHER GEEK MERCHANT TRAPMASTER DOLLKEEPER ALCHEMIST SKY_RANGER.
+- Note: `ARTILLERYMAN` preset has `hitsAerial: true`; Fiammetta overrides it to `false` via `traitOverrides`.
+
+### 11.5 `EnemyTypeEngine`
+- `ENEMY_RANKS`: NORMAL / ELITE (lifeCost 1) · BOSS (`isBoss`, lifeCost 2, immune to `STUN`).
+- `ENEMY_TYPES` tags: `GROUND`, `AERIAL` (`isAerial` + `cannotBeBlocked`), `RANGED` (`isRanged`: attacks operators within `attackRange` if not blocked, newest-deployed first), `STEALTH` (`isStealth`), `CASTER` (damageType ARTS).
+- `applyEnemyConfig(enemy, rank, typeList)` — sets `isBoss, statusImmunities, shiftImmune, lifeCost (if unset), isAerial, cannotBeBlocked, isRanged, isStealth, damageType`.
+
+### 11.6 `BaseOperator`
+- **Config keys:** `id, name, class, archetype, level, tags, cost, block, hp, atk, def, res, attackInterval, range[{x,y}], modules, equippedModule, modulesUnlocked, skills, equippedSkill, moduleUpgrades, traitOverrides`.
+- **Skill config keys:** `spType ('PER_SECOND'|'ON_ATTACK'|'ON_HIT'|'PASSIVE')`, `spCost, initSp, duration, trigger ('MANUAL'|'AUTO'|'PASSIVE'), toggle, mastery, name`, plus any custom numbers you read yourself.
+- **Runtime fields:** `x, y, direction, isDeployed, isDead, deployOrder, deployedCost, redeployRemaining, sp, skillActive, skillTimer, attackTimer, dpDrainTimer, blockedEnemies[], statuses (Map)`.
+- **Methods:** `getEquippedSkillConfig`, `getEquippedModuleConfig`, `canDeployOnTile`, `getEffectiveBlock` (0 if dead / `cannotBlock` / `blocksOnlyDuringSkill` inactive / STUN / FROZEN), `getWorldRangeTiles` (rotates local range by direction; local +x = forward), `getDirectionAngle`, `takeDamage` (runs ally damage modifiers → `onOperatorHit` → `onFatalDamage`), `update` (statuses → skill → Merchant DP drain 3 DP per `dpDrainInterval` → stun check → attack/heal loop; COLD = ×0.7 attack speed), `applyIncomingDamageModifiers`, `draw` (shape by class, name, FROZEN box, HP/SP bars).
+- **Hooks:** `onDeploy, onAttack(primary), onFatalDamage, onSkillStart, onSkillTick(dt), onSkillEnd, onRetreat, modifyAllyIncomingDamage(ally, amount, attacker, type)`.
+- **Default `onAttack`:** respects `attackTargetCount` / `splashRadius`, damages with `CombatEngine.dealDamage`.
+- Draw shapes: DEFENDER square · MEDIC circle · SNIPER/CASTER triangle · others diamond.
+
+### 11.7 `BaseEnemy`
+- **Config keys:** `id, name, rank, type[], race, level, levels{n:{hp,atk,def,res}}, speed (0.8), weight (1), attackRange (0.6), attackInterval (2.0), lifeCost`.
+- **Runtime fields:** `x, y, route, waypointIndex, waitTimer, distanceToGoal, blockedBy, attackTimer, isDead, reachedGoal, isInvulnerable, statuses`; `phase` is read by the boss bar if a subclass defines it.
+- **Methods:** `assignRoute`, `computeDistanceToGoal`, `takeDamage` (→ `onFatalDamage`), `update` (statuses → `onUpdate` → move unless blocked/STUN/FROZEN/BIND; SLOW = ×0.5 speed; waypoint `wait` → attack loop), `stepToward` (wall-aware slide / route rejoin), `draw` (circle, label, HP bar).
+- **Hooks:** `onUpdate(dt), onAttack(target), onFatalDamage(attacker, type)`.
+- Default attack: only the blocker (or nearby operators if `RANGED`) takes `dealDamage(this, target, 1.0, damageType)`.
+
+### 11.8 `BaseStage`
+- **Config keys:** `name, mode, startingDP (10), maxLife (3), endless, waveIndicatorLead (3.0), grid, routes, sealedTiles, challengeRestrictions, waves, summonableEnemies`.
+- **Derived:** `rows, cols`. **Method:** `getTile(x,y)` (out of bounds = 0).
+- **Hooks:** `onStageStart(engine)`, `onStageTick(dt)`, `onDrawOverlay(ctx, tileSize)`.
+
+### 11.9 `main.js`
+- **State vars:** `currentMode, baseSpeed, isPaused, stageEngine, roster, selection, inMenu, deployCandidate, pendingPlacement, selectedOperator, tileSize, dragStart, summonLevel, summonRoute`.
+- **Functions:** `initStage(mode)`, `startOperation(sel)`, `goToMenu()`, `getEffectiveTimeScale()` (0 if paused/ended; **0.1 bullet-time** while a card is picked, placement pending, or a deployed operator is selected; else 1× / 2×), `resizeCanvas()` (tile size 48–110), `renderEnemySummonBar()`, `buildOperatorBar()` / `renderOperatorBar()` (cards built once, updated in place), `getOperatorCardState(op)`, `selectOperatorCard`, `showDirectionSelector` / `positionDirectionSelector` / `updateDirectionButtons` / `hideDirectionSelector`, `cancelPlacement`, `confirmPlacement`, `updateInspector` / `hideInspector`, `getTileFromPointer`, `updateModeButtons`, `updateSpeedButtons`, `updateChallengeBanner`, `gameLoop(now)`.
+- **Input:** mousedown on tile (place / select), drag > 18px sets facing, release > 28px confirms; right-click cancels; keys: **Space** pause, **W/A/S/D / arrows** facing, **Enter** confirm, **Esc** cancel; inspector buttons ACTIVATE / DEACTIVATE (toggle skills) / RETREAT.
+- **Status banners:** `MISSION ACCOMPLISHED` / `MISSION FAILED`; boss bar shows `name (Phase n)`; enemy counter = `defeated / total waves` (endless: `defeated (n ON MAP)`).
+- Redeploy cooldown is ticked here (loop), not in `StageEngine`.
+
+### 11.10 `menu.js`
+- **Constants:** `MAX_SQUAD = 12`, `STORAGE_KEY = 'td-menu-selection-v1'`, `CLASS_ORDER`, `STAT_FLOORS`, `GRADE_STEPS` (S ≥0.85, A ≥0.65, B ≥0.45, C ≥0.25, D ≥0.10, else E), `GRADE_STATS` (HP, ATK, DEF, RES, SPD).
+- **State:** `{ stageId, mode, squad[], skills{}, modules{} }` (+ view-only `classFilter`).
+- **Functions:** `getOpMeta`, `getStageMeta`, `skillSummary`, `moduleSummary`, `createEnemyPreview`, `getStatMax`, `gradeFor`, `getStageEnemies(stage, mode)` (waves + summon list, CM-adjusted), `renderEnemySection`, `loadState` / `saveState` / `normalizeMode`, `getBannedClasses`, `getSquadOps`, `canStart`, `toggleOperator`, `selectSkill`, `selectModule`, `selectStage`, `setMode`, `renderClassFilter` / `renderOperators` / `renderStages` / `renderInfo` / `renderFooter` / `refresh`.
+- **Exports:** `initMenu(cb)`, `showMenu(lastSelection)`, `hideMenu()`.
+- Picking a skill or module chip also adds the operator to the squad. Mode auto-resets to NORMAL if a stage has `supportsChallenge === false`.
+
+### 11.11 `drawLabel.js`
+- `drawNameLabel(ctx, text, cx, cy, maxWidth, maxSize=12)` — shrinks to 7px min, tries 2 lines for multi-word names, then truncates with `…`. Call with an unrotated context.
+
+### 11.12 `index.html` element IDs (used by JS)
+`stage-name, btn-mode-normal/challenge, btn-restart, btn-menu, boss-bar-container, boss-name, boss-hp-text, boss-hp-fill, stage-banner, enemy-counter, life-counter, btn-pause, btn-speed-1x/2x, game-canvas, cm-restrictions, direction-selector (.dir-btn[data-dir], btn-confirm-deploy, btn-cancel-deploy), operator-inspector (insp-name/meta/hp/atk/def/block/skill-label/sp-text/sp-fill, btn-activate-skill, btn-retreat-op, btn-close-inspector), enemy-summon-bar, dp-value, dp-bar-fill, timescale-indicator, operator-bar, menu-screen (menu-class-filter, menu-operator-list, menu-squad-count, btn-clear-squad, btn-menu-mode-normal/challenge, menu-stage-list, menu-stage-info, menu-summary, btn-start-stage)`.
+
+---
+
+## 12. Content Catalog (add one line per new file)
+
+### Operators (`src/operators/`)
+| id | Class · Archetype | Notable mechanics |
+| :--- | :--- | :--- |
+| `fiammetta` ★ | SNIPER · ARTILLERYMAN (ground-only override) | Constructor `(skill='S3', module=null, potential=0)`. Modules `ART_X` (blockedAtkMult, HP floor, Vigor) / `ART_Y` (ignore 100 DEF, Herald ASPD). All skills ON_ATTACK SP. **S1** Provocate (30s, +75% ATK, range +1 col). **S2** Paenitete (instant: projectile + 5 incendiary marks + big blast). **S3** Reponite (toggle, replaces normal attacks with a barrage at max-range tile; outer/inner radius damage). Talents: Sufferer of Tribulations (HP drains 0.5%/0.1s to a floor), Vigor (ATK% by HP tier, doubled >80%), Herald (ASPD). Local helpers: `burst`, `muzzleFlash`, `launchShot` (projectile with `onArrive`), `strike` (custom damage, DEF-ignore, snapshot ATK). |
+| `gladiia` ☆ | (see file) | Aura via `modifyAllyIncomingDamage` (Waves of Ægir); S3 persistent tornado map object; tag-based talents. |
+| `kirin_r_yato` ☆ | (see file) | PASSIVE skill auto-start on deploy; dynamic ATK/ASPD; custom attack rhythm; slash/arc/bolt/trail VFX helpers. |
+| `texas_omertosa` ☆ | (see file) | PASSIVE skill; custom damage wrapper with kill credit. |
+
+### Enemies (`src/enemies/`)
+| id | Rank · Types | Notes |
+| :--- | :--- | :--- |
+| `butcher` ★ | ELITE · GROUND | Lv0 only: hp 9000, atk 850, def 230, res 30, speed 0.7, weight 3, attackInterval 3.5. No custom code. |
+| `frostnova` ☆ | BOSS | Multi-phase via `onFatalDamage`, exposes `phase`, applies COLD/FROZEN-type effects. |
+| `shielded_soldier` ☆ | — | Regular enemy. |
+| `hound_pro` ☆ | — | Regular enemy. |
+| *(fallback)* ★ | NORMAL · GROUND | Any unregistered `enemyId` (e.g. `originium_slug`) → `StageEngine.createFallbackEnemy`. |
+
+### Stages (`src/stages/`)
+| id | CM? | Notes |
+| :--- | :--- | :--- |
+| `ep10_artillery` ☆ | yes | Artillery encounter with a FrostNova boss phase. |
+| `practice_arena` ☆ | yes | Endless sandbox; central high-ground blocks; `summonableEnemies` enables the summon bar. |
+
+---
+
+## 13. Mechanics Cheat-Sheet
+
+### 13.1 Economy & deployment
+- DP starts at `stage.startingDP`, +1/sec, capped 99. Cost shown/charged = `getEffectiveOperatorCost` (CM multipliers).
+- Retreat refunds `floor(deployedCost × refundDPOnRetreat)` (default 0.5; CHARGER 1.0; AGENT 0.8; MERCHANT 1.0); death refunds nothing. Both start `redeployRemaining = redeployTime` (default 70 s; AGENT 35; EXECUTOR 18; MERCHANT 25; DOLLKEEPER 35).
+- Deployable tiles: Ground (1) for MELEE, High Ground (2) for RANGED, BOTH = either. Can't deploy on sealed, occupied, or banned-class.
+- Deploy resets: hp = max, sp = 0, skill off, blocks cleared, statuses cleared → set `initSp` in `onDeploy`.
+
+### 13.2 Damage
+- PHYSICAL `max(5% raw, raw − DEF)` · ARTS `max(5% raw, raw × (1 − RES/100))` (RES clamped 0–100) · TRUE `raw` · all × 1.25 if target FRAGILE · HEAL `atk × mult`, capped at missing HP.
+- `isInvulnerable` targets take nothing. Fatal damage calls `onFatalDamage` first (return `true` to cancel death).
+
+### 13.3 Statuses (built-in effects)
+| Status | Effect |
+| :--- | :--- |
+| `SLOW` | Enemy move speed ×0.5 |
+| `BIND` | Enemy can't move (can still attack) |
+| `STUN` | No move, no attack; operator block = 0 (bosses immune) |
+| `COLD` | Attack speed ×0.7; applying COLD again → `FROZEN` |
+| `FROZEN` | Same as STUN (+ cyan box on operators) |
+| `FRAGILE` | Takes ×1.25 damage |
+| *(any other string)* | Stored and timed only; you must react to it yourself |
+
+### 13.4 Blocking & targeting
+- Block assign radius 0.55, hold radius 0.65. Aerial / `cannotBeBlocked` enemies never blocked. Blocked enemies stop and attack their blocker.
+- Targeting: in range or blocked; STEALTH only when blocked; AERIAL only if `hitsAerial`. Order: blocked → aerial-priority → nearest goal.
+- Enemies without `RANGED` only attack their blocker.
+
+### 13.5 SP & skills
+- Types: PER_SECOND (auto-charges), ON_ATTACK (+1 per attack), ON_HIT (+1 per hit taken), PASSIVE (spCost 0). Triggers: MANUAL (button), AUTO (fires at full SP), PASSIVE (you start it in `onDeploy`).
+- `duration > 0` timed skill; `duration === 0` instant (start+end same frame); `toggle: true` + `duration: 1e9` stays until DEACTIVATE.
+- Death / retreat do NOT call `onSkillEnd` → reset in `onDeploy` + `onRetreat`.
+
+### 13.6 Waves, routes, indicators
+- Wave = `{ time, enemyId, level, route }`; spawns when `elapsed ≥ time`. Route default = first route key. Waypoint `wait` pauses enemy. Indicator shows `waveIndicatorLead` seconds before spawn.
+- Victory: all waves spawned and no enemies left. Defeat: life ≤ 0. Boss leak costs 2 life by default.
+
+### 13.7 Challenge Mode keys (`challengeRestrictions`)
+`bannedClasses[]`, `dpCostMultiplier{GLOBAL, <CLASS>}`, `sealedTiles[{x,y}]`, `enemyLevelOffset`, `enemyStatMultiplier{hp,atk,def,res}`, `bossStatMultiplier{...}`. Shown in `#cm-restrictions` banner and in menu info.
+
+### 13.8 Tile codes
+`0` Wall · `1` Ground · `2` High Ground · `8` Red Box (spawn) · `9` Blue Box (goal). Colors/labels hard-coded in `StageEngine.draw`; walkability in `CombatEngine.isWalkableTile`.
+
+### 13.9 Time scale
+Pause = 0×; bullet-time 0.1× while deploying or while a deployed operator is selected; otherwise 1× or 2×. Per-frame dt capped at 0.05 s before scaling.
+
+---
+
+## 14. Stage Gimmick Toolkit
+Override in your stage class (no engine edits):
+- `onStageStart(engine)` — store `this.engine`, seed timers, spawn map objects.
+- `onStageTick(dt)` — periodic effects (timed hazards, scripted spawns via `engine.spawnEnemy(id,{level,route})`, DP/life tweaks via `engine.dp` / `engine.life`).
+- `onDrawOverlay(ctx, tileSize)` — draw warnings/zones on top of everything.
+- Building blocks: `SkillEffectEngine.spawnMapObject` / `setTimer`, `CombatEngine.dealAreaDamage`, `applyStatus`, `applyShift`, `sealedTiles`, named `routes` with `wait`, CM multipliers, `endless` + `summonableEnemies` for sandboxes.
+- Known specific gimmicks in existing stages: ep10_artillery (FrostNova boss phase), practice_arena (central high-ground blocks + summon bar). ☆ Add exact details here when those files are next reviewed.
+
+---
+
+## 15. Known Quirks / Gotchas (found while indexing)
+1. `CombatEngine.computeDamage` argument order is `(rawAmount, target, damageType)`.
+2. Engines use **static shared state** (`CombatEngine.state`, `SkillEffectEngine.mapObjects/timers`) → only one stage can run at a time; `StageEngine` constructor resets them.
+3. `BaseEnemy` hooks (`onUpdate`) get no stage reference; enemies can't spawn minions / change DP without the Section 8 change.
+4. `fiammetta.js` header comment mentions a "devlog section 4D" patch — that patch (`deactivateOperatorSkill` + inspector DEACTIVATE button) is already in `SkillEffectEngine.js` and `main.js`.
+5. `main.js` reads `boss.phase`; if an enemy has no `phase`, it shows Phase 1.
+6. `menu.js` instantiates every operator/enemy with no args → constructors must tolerate defaults.
+7. `ARTILLERYMAN` archetype sets `hitsAerial: true` but real Artillerymen are ground-only → override in operator `traitOverrides`.
+8. Enemy counter in the HUD compares enemies defeated to *wave count* (one wave = one enemy).
+9. `BaseStage` hook declarations have no parameters, but `StageEngine` passes `engine` / `dt` / `(ctx, tileSize)`.
+
+---
+
+## 16. Update Checklist (when adding new things)
+- **New operator / enemy / stage:** new file + import + one line in `registry.js` + one row in Section 12 (+ tree in Section 2).
+- **New archetype:** add to `ARCHETYPES` and to the list in 11.4.
+- **New status / SP type / tile code / engine function:** edit the engine, then add a line in Section 11 (or 13.3 / 13.8).
+- **New UI element:** add id to `index.html`, wire in `main.js`/`menu.js`, add it to 11.12.
+- **Anything that changes an engine's per-frame order:** update 10.3.

@@ -1,0 +1,72 @@
+import { BaseStage } from '../entities/BaseStage.js';
+
+export class PracticeArenaStage extends BaseStage {
+  constructor(mode = 'NORMAL') {
+    super({
+      name: 'PRACTICE: Combat Sandbox',
+      mode,
+      startingDP: 99,
+      maxLife: 99,
+      endless: true,
+      // 0 = Wall, 1 = Ground, 2 = High Ground, 8 = Red Box, 9 = Blue Box
+      grid: [
+        [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0],
+        [1, 1, 1, 2, 1, 2, 1, 2, 1, 1, 1],
+        [8, 1, 1, 1, 1, 1, 1, 1, 1, 1, 9],
+        [1, 1, 1, 2, 1, 2, 1, 2, 1, 1, 1],
+        [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0]
+      ],
+      routes: {
+        center_lane: [
+          { x: 0, y: 2, wait: 0 },
+          { x: 10, y: 2, wait: 0 }
+        ],
+        top_lane: [
+          { x: 0, y: 2, wait: 0 },
+          { x: 1, y: 2, wait: 0 },
+          { x: 1, y: 0, wait: 0 },
+          { x: 9, y: 0, wait: 0 },
+          { x: 9, y: 2, wait: 0 },
+          { x: 10, y: 2, wait: 0 }
+        ],
+        bottom_lane: [
+          { x: 0, y: 2, wait: 0 },
+          { x: 1, y: 2, wait: 0 },
+          { x: 1, y: 4, wait: 0 },
+          { x: 9, y: 4, wait: 0 },
+          { x: 9, y: 2, wait: 0 },
+          { x: 10, y: 2, wait: 0 }
+        ]
+      },
+      challengeRestrictions: {
+        enemyLevelOffset: 1,
+        enemyStatMultiplier: { hp: 1.25, atk: 1.2 }
+      },
+      waves: [],
+      summonableEnemies: [
+        { id: 'shielded_soldier', defaultLevel: 0 },
+        { id: 'butcher', defaultLevel: 0 },
+        { id: 'hound_pro', defaultLevel: 0 },
+        { id: 'monster_mk2', defaultLevel: 0 },
+        { id: 'raptor', defaultLevel: 0 }
+      ]
+    });
+  }
+
+  onDrawOverlay(ctx, tileSize) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.22)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    for (const route of Object.values(this.routes)) {
+      if (route.length < 2) continue;
+      ctx.beginPath();
+      ctx.moveTo((route[0].x + 0.5) * tileSize, (route[0].y + 0.5) * tileSize);
+      for (let i = 1; i < route.length; i++) {
+        ctx.lineTo((route[i].x + 0.5) * tileSize, (route[i].y + 0.5) * tileSize);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}

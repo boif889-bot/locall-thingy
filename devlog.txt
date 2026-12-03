@@ -1,0 +1,634 @@
+================================================================================
+DEVLOG — Minimalist HTML5 Arknights-Style Tower Defense Prototype
+================================================================================
+
+1. WHAT THIS PROJECT IS
+--------------------------------------------------------------------------------
+A zero-build, modular Vanilla JavaScript + HTML5 Canvas Tower Defense prototype
+inspired by Arknights. It separates core combat/stage rules from individual unit
+and map scripts so new Operators, Enemies/Bosses, and Stages can be added as
+standalone 1-file-per-entity ES modules.
+
+Graphics are rendered with minimalist Canvas 2D geometric shapes:
+- Defenders               : Squares
+- Snipers & Casters       : Triangles pointing in facing direction
+- Medics                  : Circles
+- Vanguard/Guard/Supp/Spec: Directional Diamonds
+- Enemies / Bosses        : Circles (Bosses larger with gold ring & top HP bar)
+- Overlays                : Semi-transparent range tiles, thin HP/SP bars,
+                            hit lines, AoE rings, and stage gimmick indicators
+- Name labels             : Every Operator and Enemy draws its name centered
+                            on its shape (auto-shrinks to fit, two lines for
+                            multi-word names, ellipsis as a last resort)
+
+To run locally (due to browser CORS rules on ES module imports):
+- Use VS Code "Live Server" ("Go Live"), OR
+- Run `python -m http.server 8000` in this folder and open http://localhost:8000
+
+
+2. PROJECT STRUCTURE / TREE
+--------------------------------------------------------------------------------
+/
+├── index.html                  Entry point, top/bottom HUD, summon bar,
+│                               direction overlay
+├── style.css                   Minimalist dark tactical UI & layout styles
+├── devlog.txt                  This project overview & maintenance guide
+└── src/
+    ├── main.js                 Game loop (dt, timeScale), input, UI binding,
+    │                           enemy summon bar, menu -> stage hand-off,
+    │                           skill button (ACTIVATE / DEACTIVATE for toggles)
+    ├── registry.js             Lists every Operator, Stage & custom Enemy
+    ├── menu.js                 Setup screen: squad, locked skills, stage/mode,
+    │                           stage enemy preview with letter grades
+    ├── engines/
+    │   ├── ArchetypeEngine.js  8 Classes + ~68 Archetype trait presets
+    │   ├── EnemyTypeEngine.js  Enemy Rank (NORMAL/ELITE/BOSS) & Type presets
+    │   ├── CombatEngine.js     Damage (Physical/Arts/True/Heal), blocking,
+    │   │                       targeting priority, splash, & shift physics
+    │   ├── SkillEffectEngine.js SP charging, skill triggers, toggled-skill
+    │   │                       deactivation, statuses (SLOW, BIND, STUN, COLD,
+    │   │                       FROZEN, FRAGILE), timers, and spawned map
+    │   │                       objects (e.g., tornados, projectiles)
+    │   └── StageEngine.js      Grid rendering, waypoint pathing, wave & manual
+    │                           enemy spawner, Challenge Mode, DP & life
+    ├── utils/
+    │   └── drawLabel.js        drawNameLabel(): fitted, upright name text
+    │                           drawn on operator/enemy shapes
+    ├── entities/
+    │   ├── BaseOperator.js     Standardized E2 Lv.1 / M1 / Modules base class,
+    │   │                       group tags, ally incoming-damage hook
+    │   ├── BaseEnemy.js        Multi-level enemy base class + movement/combat,
+    │   │                       optional `race` (e.g. SEA_MONSTER)
+    │   └── BaseStage.js        Base class for stage grids, routes, waves, CM,
+    │                           endless & summonableEnemies sandbox options
+    ├── operators/
+    │   ├── gladiia.js          First complete 6-star Operator (Specialist /
+    │   │                       Hookmaster): real E2 Lv.1 stats, S1/S2/S3 (M1),
+    │   │                       2 talents, HOK-X module. Reference implementation
+    │   │                       for MANUAL skills.
+    │   ├── kirin_r_yato.js     6-star Specialist (Executor): 3 PASSIVE skills,
+    │   │                       Kirin Bolts / Archdemon Mode, EXE-X & EXE-Y
+    │   │                       modules, slash animations. Reference for PASSIVE
+    │   │                       skills + operator-file visual effects.
+    │   ├── texas_omertosa.js   6-star Specialist (Executor): 3 PASSIVE skills,
+    │   │                       Texas Tradition / Swordsmanship, EXE-X & EXE-Y
+    │   │                       modules, kill-triggered effects.
+    │   └── fiammetta.js        6-star Sniper (Artilleryman): 3 MANUAL skills with
+    │                           ON_ATTACK SP (Offensive Recovery), one TOGGLED
+    │                           (Reponite), real projectiles, ART-X & ART-Y.
+    │                           Reference for TOGGLED skills + projectile FX.
+    ├── enemies/
+    │   ├── frostnova.js        Template Boss (2-phase invuln + AoE Freeze)
+    │   ├── shielded_soldier.js Normal Ground Melee enemy (Lv.0)
+    │   ├── butcher.js          Elite Ground Melee enemy (Lv.0)
+    │   └── hound_pro.js        Fast Normal Ground Melee enemy (Lv.0 & Lv.1)
+    └── stages/
+        ├── ep10_artillery.js   Template Stage (10-12 Artillery + Normal/CM)
+        └── practice_arena.js   Sandbox Stage (wide lane, center high blocks,
+                                clickable enemy summon cards)
+
+
+3. WHAT WAS BUILT (CORE SYSTEMS SUMMARY)
+--------------------------------------------------------------------------------
+A. Archetype & Trait System (ArchetypeEngine.js)
+   - Implemented all 8 Classes (VANGUARD, GUARD, DEFENDER, SNIPER, CASTER,
+     MEDIC, SUPPORTER, SPECIALIST) with baseline deployType & damageType.
+   - Implemented ~68 Archetype presets using standardized flags:
+     deployTypeOverride, damageType, hitsAerial, prioritizeAerial,
+     attackTargetCount, splashRadius, blocksOnlyDuringSkill,
+     canAttackOnlyDuringSkill, cannotBlock, healsElemental,
+     refundDPOnRetreat, dpDrainInterval, redeployTime, unhealableByAllies.
+   - Merge priority in BaseOperator:
+     Class Defaults -> Archetype Flags -> Module Upgrades -> Custom Overrides.
+
+B. Combat & Physics (CombatEngine.js)
+   - Physical: max(raw * 0.05, raw - def)
+   - Arts    : max(raw * 0.05, raw * (1 - res / 100))
+   - True    : raw (bypasses DEF/RES)
+   - Healing : Restores HP up to maxHp (respects unhealableByAllies)
+   - Blocking: Assigns unblocked ground enemies to operators with spare block.
+   - Targeting: Blocked enemies first -> Aerial priority (if enabled) ->
+     closest to Blue Box. Respects STEALTH (untargetable unless blocked) and
+     AERIAL (requires hitsAerial).
+   - Shift Physics: applyShift(target, pointOrDir, forceLevel) compares
+     forceLevel vs target.weight, shifts position, and breaks block on push/pull.
+     Ground enemies collide with Walls (0), High Ground (2) and the board edge:
+     movement is sub-stepped, slides along walls, and returns false when fully
+     blocked (so Gladiia's HOK-X pull damage only counts distance really moved).
+     Aerial enemies ignore terrain. Walkable tiles: 1, 8, 9 (isWalkableTile).
+     BaseEnemy.stepToward keeps displaced enemies out of walls and rejoins the
+     route segment if a corner blocks the straight path to the waypoint.
+
+C. Skills, Statuses & Map Objects (SkillEffectEngine.js)
+   - Supports PER_SECOND, ON_ATTACK, and ON_HIT SP types.
+   - Supports MANUAL and AUTO triggers.
+   - Supports TOGGLED skills: a skill config with `toggle: true` (and
+     `duration: 1e9`) stays active until `deactivateOperatorSkill(op)` is called
+     (the inspector button turns into DEACTIVATE). Deactivating zeroes SP, which
+     then recharges normally, and calls `onSkillEnd()`.
+   - Statuses: SLOW, BIND, STUN, COLD (stacks into FROZEN), FROZEN, FRAGILE.
+   - spawnMapObject(obj) ticks and renders persistent effects (e.g., Gladiia's
+     S3 Tornado).
+
+D. Enemy Rank/Type & Level Scaling (EnemyTypeEngine.js & BaseEnemy.js)
+   - Ranks: NORMAL, ELITE, BOSS (top-screen Boss HP bar & immunities).
+   - Types: GROUND, AERIAL, RANGED, STEALTH, CASTER.
+   - Enemies define a `levels` stat dictionary (0, 1, 2, ...) so stages and
+     Challenge Mode enemyLevelOffset can scale them automatically.
+
+E. Stages, Pathing, Sandbox & Challenge Mode (StageEngine.js & BaseStage.js)
+   - Waypoint pathing with per-waypoint `wait` timers.
+   - Normal vs. Challenge Mode toggle enforcing:
+     bannedClasses, dpCostMultiplier (GLOBAL & per-class), sealedTiles,
+     enemyLevelOffset, and bossStatMultiplier / enemyStatMultiplier.
+   - Stage gimmick hooks: onStageStart, onStageTick, onDrawOverlay.
+   - Sandbox support: `endless: true` disables auto-Victory/Defeat so practice
+     stages stay running indefinitely; `spawnEnemy(enemyId, { level, route })`
+     and `clearEnemies()` allow on-demand spawning and board resets.
+
+F. Gameplay Loop & Tactical UI (main.js, index.html, style.css)
+   - Passive DP generation (1 DP/sec) + DP counter & bar.
+   - Selecting an operator card drops timeScale to 0.1x (bullet-time) and
+     highlights valid deployment tiles.
+   - Clicking a valid tile opens a 4-way directional selector (buttons,
+     drag-release, or WASD/Arrows + Enter) with live rotated range preview.
+   - Clicking a deployed operator opens the quick inspector to trigger Manual
+     Skills or Retreat (with archetype DP refund & redeploy cooldown).
+   - Practice Enemy Summon Bar (`#enemy-summon-bar`): Automatically shown on
+     stages with `summonableEnemies`; displays live stat previews (respecting
+     selected level & Challenge Mode), Lv.0/Lv.1 toggle, route selector,
+     `CLEAR` button, and clickable enemy cards that spawn immediately.
+   - Speed controls: Pause, 1x, 2x (Spacebar toggles Pause).
+   - Bullet-time (0.1x) also applies while a deployed operator is selected
+     (inspector open), so manual skills / retreat can be timed calmly.
+   - Operator cards are built once (buildOperatorBar) and updated in place by
+     renderOperatorBar every 0.15s. Rebuilding the DOM used to swallow fast
+     clicks; click handlers now read live state instead of a stale snapshot.
+   - Per-wave route indicators: every entry in a stage's `waves` gets its own
+     indicator. `waveIndicatorLead` seconds (BaseStage option, default 3.0;
+     0 turns it off) before a wave spawns, StageEngine draws that wave's route
+     as a flowing dashed line with direction arrows, a spawn dot, rings on
+     waypoints with `wait`, and a label "WAVE n · ENEMY · countdown". It fades
+     in, then disappears the moment the wave spawns. 2 waves = 2 indicators, 5
+     waves = 5, each at its own time; waves closer together than the lead time
+     overlap and their labels stack. Waves whose time is under the lead show
+     from stage start. It runs on stage time, so bullet-time slows indicator
+     and spawn together and they stay in sync. The stage clock is never held.
+     Manual summons (practice arena) are immediate and get no indicator.
+
+G. Operator Talents, Tags & Races (BaseOperator.js, BaseEnemy.js)
+   - Operators carry a `tags` array (e.g. 'ABYSSAL_HUNTER') for group-based
+     talents and auras.
+   - Ally damage hook: BaseOperator.takeDamage runs the incoming damage through
+     every deployed operator's `modifyAllyIncomingDamage(ally, amount, attacker,
+     damageType)` (default: unchanged). Use it for damage-reduction auras.
+   - Enemies accept an optional `race` (null by default): INFECTED_CREATURE,
+     DRONE, SARKAZ, POSSESSED, SEA_MONSTER, ARTS_CREATION, APPARITION, MACHINA,
+     WILD_BEAST, COLLAPSAL, ORIGINIUM_CREATION. No existing enemy sets it yet.
+
+H. Gladiia (src/operators/gladiia.js) - first fully implemented 6-star
+   - Stats: E2 Lv.1 (HP 1754 / ATK 640 / DEF 281 / RES 0 / 16 DP / Block 2 /
+     1.8s / 80s redeploy). Optional 3rd constructor arg `potential` (default 0):
+     DP cost -1 at P2/P4/P6, redeploy -10s at P3, Survival of the Fittest x1.36
+     at P5. The menu does not pass potential yet.
+   - Skills at M1 (= skill rank 8):
+       S1 (auto, 5 SP): stores up to 3 charges; each charge makes the next
+          attack deal 190% ATK Physical and pull the target. SP pauses while
+          charges are full. Charge pips drawn under the unit.
+       S2 (manual, 28 SP, init 20, 20s): range expands, hits 2 enemies (blocked
+          first) for 160% ATK Physical and pulls them; attack interval increases.
+       S3 (manual, 38 SP, init 24, 8s): binds the farthest enemy in range and
+          spawns a 3x3-tile tornado on it: -50% speed (SLOW), 110% ATK Arts +
+          pull to center every 1.5s, then target and nearby enemies are pulled
+          toward Gladiia when it ends. Collapses if she retreats or dies.
+   - Talents:
+       Waves of Ægir: deployed Abyssal Hunters regen 2.5% max HP/s and take 25%
+          less Physical/Arts damage from SEA_MONSTER enemies.
+       Survival of the Fittest: x1.3 damage vs enemies with weight <= 3
+          (applied to all of her damage, skills included).
+   - Module HOK-X (stage 3): HP +210, ATK +70, Waves of Ægir becomes 3.5% regen
+     / 30% less damage from all enemies, and pulled enemies take Arts damage
+     proportional to distance traveled. Stage 1/2 values are in a comment.
+   - Pull strength mapping for applyShift forceLevel: slight=1, moderate=2,
+     significant=3 (FORCE constant at top of the file).
+
+I. Name Labels & Stage Enemy Preview (drawLabel.js, menu.js, StageEngine.js)
+   - Name labels: `drawNameLabel(ctx, text, cx, cy, maxWidth, maxSize)` in
+     src/utils/drawLabel.js is called from BaseOperator.draw and
+     BaseEnemy.draw. White bold text with a dark outline, centered on the
+     shape. Font shrinks to fit (min 7px), multi-word names fall back to two
+     lines, then a truncated "...". It is called after the shape's rotation is
+     restored, so text stays upright regardless of facing direction.
+   - Stage selector enemy list: under the stage info, an ENEMIES section lists
+     every unique enemy of the selected stage (taken from `waves` plus
+     `summonableEnemies`), sorted NORMAL -> ELITE -> BOSS. Each card shows
+     name, Lv.N (if > 0), rank badge, type tags, and letter grades (S/A/B/C/D/E)
+     for HP, ATK, DEF, RES and SPD. No exact numbers are shown.
+   - Grading: value / reference max, with S >= 0.85, A >= 0.65, B >= 0.45,
+     C >= 0.25, D >= 0.10, E below. Reference max = highest value across all
+     registered enemies (every defined level) and the fallback enemy, but never
+     below `STAT_FLOORS` (HP 10000 / ATK 1000 / DEF 300 / RES 50 / SPD 1.2) so
+     grades stay meaningful while the roster is small. Tune `STAT_FLOORS` and
+     `GRADE_STEPS` at the top of the "Enemy preview + letter grading" block in
+     menu.js.
+   - Challenge Mode: the preview follows the NORMAL/CHALLENGE toggle. It adds
+     `enemyLevelOffset` to each enemy's level and applies
+     `enemyStatMultiplier` / `bossStatMultiplier` before grading, mirroring
+     StageEngine.createEnemyInstance.
+   - `StageEngine.createFallbackEnemy(enemyId, level)` is the single source for
+     the generic fallback enemy (used for unregistered ids like
+     `originium_slug`). Both createEnemyInstance and the menu preview call it
+     so the preview always matches the real spawn.
+
+J. Kirin R Yato (src/operators/kirin_r_yato.js) - 6-star Executor
+   - Stats: E2 Lv.1 (HP 1270 / ATK 440 / DEF 267 / RES 0 / 10 DP / Block 1 /
+     0.93s / 18s redeploy). Range: own tile + 1 tile ahead. Optional 3rd
+     constructor arg `potential`: DP -1 at P2/P6, ATK +22 at P3, redeploy -2s
+     at P4, Archdemon Mode 13% -> 16% at P5. Menu does not pass it yet.
+   - Skills are all PASSIVE (M1 = rank 8) and start automatically on deploy:
+       S1 Demon Mode (20s): ASPD +80, attacks hit 2x, every 3rd attack on the
+          same target is a 6-hit combo (4 hits, then 2 hits 0.2s later).
+       S2 Blade Dance (3.5s): ATK x1.35, Kirin Bolts x2.2, immune to
+          Stun/Freeze. "16 times" = 16 fast BURST ATTACKS over the whole
+          duration (one every ~0.22s), NOT 16 hits per attack. Each burst hits
+          every enemy in range once for full ATK + one Bolts proc. Normal
+          attacks are replaced while active. A burst with no target is wasted.
+          Meant as deploy -> nuke -> retreat -> redeploy.
+       S3 Midair Spinning Blade Dance: rush 2 tiles (max 5; +0.3 per slash that
+          hits), 8 tiles/s, a slash every 0.267 tiles for 270% ATK in a 0.51
+          radius, hits aerial, invulnerable + status-immune while rushing. The
+          animation moves her visually; her grid position never changes.
+   - Talents: Kirin Bolts (20% ATK as Arts per hit) and Archdemon Mode (ATK +13%
+     while a skill is active and for 10s after it ends; the afterglow is shown
+     as a red timer bar).
+   - Module EXE-X (stage 3): HP +123, ATK +48, DEF +28, 80% DP refund,
+     Archdemon +15% (+5% more while the skill is active). With P5 the higher
+     base value wins.
+   - Module EXE-Y (stage 3): HP +200, ATK +50, +10% ATK with no ally on the 4
+     adjacent tiles, Bolts 25%, Arts Amplification scaling to +50% over 10 Arts
+     hits (per deployment), first redeploy time = 0. Stage 1/2 values are in
+     comments at the module definition.
+   - ATK / ASPD are recomputed from base values every frame (refreshStats), all
+     percent bonuses add.
+   - Slash effects: slashFx / crossFx / arcFx / boltFx / trailFx at the top of
+     the file, drawn through SkillEffectEngine.spawnMapObject (head swipes out,
+     tail catches up, fades; glow stroke + white core). Skill start flourishes,
+     per-hit diagonal slashes, Bolts lightning, burst crosses and ring pulses,
+     and the S3 gradient streak with afterimages, spinning crescents and a
+     finishing crescent.
+
+K. Texas the Omertosa (src/operators/texas_omertosa.js) - 6-star Executor
+   - Stats: E2 Lv.1 (HP 1246 / ATK 443 / DEF 268 / RES 0 / 10 DP / Block 1 /
+     0.93s / 18s redeploy). Same range and potential arg as Kirin R Yato
+     (P5 improves Texas Swordsmanship).
+   - Skills are all PASSIVE (M1 = rank 8), started on deploy:
+       S1 Silent Drizzle (12s): ATK +60%; attacks apply Silence (8s) and 350
+          Arts damage per second (flat, RES applies).
+       S2 Unrelenting Downpour (10s): opening 200% ATK Arts burst on the 3x3
+          around her + RES -25 for 10s (flat points, non-stacking); ATK +45%,
+          attacks hit 2x as Arts damage.
+       S3 Torrential Sword Rain (7s): after 0.67s, 2x 135% ATK Arts on the 3x3
+          around her + 2s Stun; then every 1s a Sword Rain on up to 3 targets in
+          range (110% ATK Arts, 0.2s Stun), aerial included.
+   - Talents: Texas Tradition (ATK +20% during the passive skill; the first kill
+     per deployment fully heals her and re-triggers the skill's effects) and
+     Texas Swordsmanship (until the first kill per deployment: +8 ASPD and -25%
+     damage taken, via modifyAllyIncomingDamage).
+   - Module EXE-X (stage 3): HP +160, ATK +69, 80% DP refund, Swordsmanship
+     +15 ASPD / -30% damage, -20% to the next redeploy time if she defeated an
+     enemy this deployment.
+   - Module EXE-Y (stage 3): HP +180, ATK +65, +10% ATK with no adjacent ally,
+     Texas Tradition ATK +28%.
+   - Kill credit: all her damage goes through `damage()` / `flatArts()`, which
+     check `enemy.isDead` afterwards and call `onEnemyDefeated()`.
+   - Visuals are still the engine defaults (hit lines + rings). No custom slash
+     animation yet.
+
+
+L. Fiammetta (src/operators/fiammetta.js) - 6-star Artilleryman Sniper
+   - Stats: E2 Lv.1 (HP 1540 / ATK 671 / DEF 132 / RES 0 / 29 DP / Block 1 /
+     2.8s / 70s redeploy). Range: own tile + 4 ahead, 3 rows wide. Optional 3rd
+     constructor arg `potential`: DP -1 at P2/P6, redeploy -4s at P3, ATK +35 at
+     P4, Herald of Revelations ASPD +27 -> +30 at P5. Menu does not pass it yet.
+   - Class/archetype: SNIPER / ARTILLERYMAN (AOE Physical splash). The archetype
+     preset says hitsAerial: true, but Artillerymen are ground-only, so her file
+     overrides it to false via traitOverrides.
+   - ALL THREE SKILLS ARE OFFENSIVE RECOVERY: spType 'ON_ATTACK' (SP +1 per
+     attack, not per second). Skills at M1 (= rank 8), all MANUAL:
+       S1 Provocate (init 5 / cost 13, 30s): range +1 tile, ATK +75%.
+       S2 Paenitete (init 0 / cost 9, instant): an incendiary round flies to the
+          centre of the furthest tile in range and explodes (340% Physical, r 1.5).
+          It drops 5 marks, one every 0.66 tiles, each detonating 0.8s after it
+          appears (170% Physical, r 1.1).
+       S3 Reponite (init 0 / cost 18, TOGGLED): barrages the max-range tile
+          continuously, even with no enemies (aggression is ignored). 115% ATK in
+          a 2-tile radius, 190% ATK in the inner 1.1-tile radius. Normal attacks
+          are replaced while it is on. Stays on until the player deactivates it.
+   - Talents:
+       Sufferer of Tribulations: loses 0.5% of current HP every 0.1s (rounded
+          up), never below 1 HP. Vigor: ATK +25% while HP >= 50%, doubled above
+          80%. Drain does not go through takeDamage, so it never triggers
+          ON_HIT SP or damage modifiers.
+       Herald of Revelations: ASPD +27 (+30 at P5) while no skill is active.
+   - Module ART-X (stage 3): ATK +85, DEF +32, Vigor +30%, the drain stops at
+     50% max HP, and normal attacks deal 110% ATK to blocked enemies (skills
+     excluded). Stage 1/2 values are in comments in the file.
+   - Module ART-Y (stage 3): ATK +70, DEF +43, attacks ignore 100 DEF, Herald
+     becomes +30 ASPD idle / +10 while a skill is active. With P5 the higher
+     idle value wins (no stacking). Stage 1/2 values are in comments.
+   - Damage path: every hit goes through her own `strike(enemy, mult, type, atk)`
+     which calls CombatEngine.computeDamage + enemy.takeDamage directly. It does
+     NOT call CombatEngine.dealDamage, because that always draws a straight hit
+     line. ATK is snapshotted when a projectile is fired, and ART-Y's DEF ignore
+     is applied by temporarily lowering enemy.def around computeDamage.
+   - Projectiles & FX (top of the file, reusable for any operator):
+       launchShot({ from, to, getTarget, speed, color, size, trail, arc, delay,
+          onArrive }): a real bullet (glowing head + fading trail, optional arc
+          and target tracking). DAMAGE IS DEALT IN onArrive, i.e. when the bullet
+          lands, so there is travel time. If the target dies mid-flight the
+          bullet still lands on its last position and splashes.
+       burst({ x, y, radius, color, duration, delay, sparks, rings, fill, core }):
+          expanding rings + soft fill + radial sparks + white core flash.
+       muzzleFlash(x, y, dx, dy, color, scale, duration): fan of lines at the gun.
+       All of them are SkillEffectEngine map objects (minimalist vector shapes).
+   - Look of each attack:
+       Normal: small gold bullet (13 tiles/s) that tracks the target, gold splash
+          ring on impact.
+       Provocate: orange double flare on activation, a pulsing aura around her
+          while active, and the extra range column lit up.
+       Paenitete: big orange comet round with a long trail and a muzzle flare.
+          Marks are burning diamonds with a dashed blast footprint and a fuse arc
+          that fills, flashing white just before detonation. The final blast is a
+          red double ring with sparks and a white core.
+       Reponite: a rotating lock-on reticle (dashed outer ring, inner ring and
+          spinning crosshair ticks) on the marked tile. Each volley lobs 4 shells
+          in high arcs. The lead shell lands first and carries the damage, the
+          other 3 are cosmetic scatter.
+   - Vigor is shown as two small red pips under her (1 = Vigor, 2 = doubled).
+   - Skill state is reset in onDeploy/onRetreat (range, skillActive, timers).
+
+
+4. HOW TO UPDATE & ADD NEW CONTENT
+--------------------------------------------------------------------------------
+
+--- A. HOW TO ADD A NEW OPERATOR ---
+1. (Optional) If introducing a brand-new branch not already in ArchetypeEngine,
+   add a 5-to-10-line config entry inside `ARCHETYPES` in:
+   `src/engines/ArchetypeEngine.js`
+2. Create a new file: `src/operators/<operator_name>.js`
+   - Extend `BaseOperator` (standardized to E2 Lv.1 stats, M1 skills S1/S2/S3,
+     and unlocked modules).
+   - Override any lifecycle hooks needed:
+     * `onDeploy()`
+     * `onAttack(primaryTarget)`
+     * `onFatalDamage(attacker, damageType)` (return true to prevent death)
+     * `onSkillStart()`, `onSkillTick(dt)`, `onSkillEnd()`
+     * `onRetreat()`
+     * `modifyAllyIncomingDamage(ally, amount, attacker, damageType)` (aura-style
+       damage modification for allies, return the new amount)
+   - Tips (see gladiia.js as the reference implementation):
+     * Pass `tags: [...]` in the config for group-based talents.
+     * Skill configs may carry extra fields (`initSp`, `atkMult`, ...). The engine
+       zeroes SP on deploy, so apply `initSp` yourself in `onDeploy()`.
+     * Retreat/death does NOT call `onSkillEnd()`. Reset temporary skill state
+       (range swaps, interval changes) in both `onDeploy()` and `onRetreat()`.
+     * `moduleUpgrades` keys are merged onto the operator, so custom talent
+       values (e.g. `wavesHealPct`) can be overridden by modules. Give them
+       defaults in the constructor with `??=` after `super()`.
+     * Use `traitOverrides` for per-operator trait flags (e.g. `redeployTime`).
+3. Register it in `src/registry.js`:
+   - Import the class, then add to `OPERATORS`:
+     `{ id: 'my_operator', create: (skill, moduleId) => new MyOperator(skill, moduleId) }`
+   - The class constructor must default `equippedSkill` (the menu calls
+     `create()` with no argument to read class/cost/skills).
+   - The menu lists it automatically; skill is chosen there and locked
+     for the whole stage.
+   - Extra constructor args (e.g. Gladiia's `potential`) default safely, since
+     the menu only passes (skill, moduleId).
+   - `name` is drawn on the operator's shape in-stage, so keep it short.
+   - Optional modules: pass `modules: { MOD_X: { name, stats: { hp, atk, def,
+     res, block, cost, attackInterval }, moduleUpgrades: { ...trait flags } } }`
+     in the config (stats are additive). The menu offers NONE + each module,
+     and the choice is locked for the stage like the skill. Gladiia's HOK-X
+     module uses real data (stage 3), except the pull-damage multiplier.
+   - PASSIVE skills (kirin_r_yato.js / texas_omertosa.js are the references):
+     use `spType: 'PASSIVE', spCost: 0, trigger: 'PASSIVE', duration: N` so
+     SkillEffectEngine never charges or fires them, then start the skill
+     yourself in `onDeploy()` (`skillActive = true; skillTimer = duration;
+     onSkillStart()`). The engine still ticks `skillTimer`, calls
+     `onSkillTick(dt)` and `onSkillEnd()`. spCost 0 hides the SP bar, so draw
+     your own duration bar in `draw()`.
+   - Changing redeploy time at runtime: define `get/set redeployTime` on the
+     class (store the raw value in `_redeployTime`). ArchetypeEngine's
+     Object.assign goes through the setter. StageEngine must read
+     `op.redeployTime` at retreat time.
+   - Percent ATK / ASPD buffs: keep `baseAtk` / `baseInterval` and recompute
+     `this.atk` / `this.attackInterval` every frame before `super.update()`.
+   - Skills that replace the attack rhythm (Kirin R Yato S2): park
+     `this.attackTimer` at a large value each frame while the skill is active,
+     run your own scheduler in `update()`, and reset `attackTimer = 0` in
+     `onSkillEnd()`.
+   - Visual effects live in the operator file: `SkillEffectEngine.spawnMapObject
+     ({ duration, onDraw(ctx, tileSize, obj) })` with `obj.elapsed`, optionally
+     with a start `delay`. See the fx helpers at the top of kirin_r_yato.js.
+   - TOGGLED skills (fiammetta.js S3 is the reference): MANUAL trigger with
+     `toggle: true` and `duration: 1e9` (a big finite number keeps the SP bar
+     maths sane; Infinity would give NaN). The skill runs until the player
+     presses DEACTIVATE (SkillEffectEngine.deactivateOperatorSkill). If the skill
+     replaces normal attacks, park `attackTimer` at 1e6 each frame, run your own
+     schedule in `update()`, and in `onSkillEnd()` set `attackTimer` to the time
+     left on your own timer so there is no free instant shot. Retreat/death still
+     does not call onSkillEnd, so reset in onRetreat as usual.
+   - SP types: 'Offensive Recovery' skills use `spType: 'ON_ATTACK'` (SP +1 per
+     attack). PER_SECOND is "Auto Recovery", ON_HIT is "Defensive Recovery".
+   - Projectiles: use the `launchShot` pattern from fiammetta.js (bullet as a map
+     object, damage in its arrival callback). Bypass CombatEngine.dealDamage for
+     those hits (it always draws a straight hit line) by calling
+     `CombatEngine.computeDamage` + `target.takeDamage` yourself, and snapshot
+     ATK at fire time.
+
+--- B. HOW TO ADD A NEW ENEMY / BOSS ---
+1. Create a new file: `src/enemies/<enemy_name>.js`
+   - Extend `BaseEnemy`.
+   - Set `rank` ('NORMAL', 'ELITE', or 'BOSS') and `type` array
+     (e.g., ['GROUND', 'RANGED', 'CASTER']).
+   - Define `levels: { 0: { hp, atk, def, res }, 1: { ... }, ... }`.
+   - Optionally set `race` (e.g. 'SEA_MONSTER') and `weight` (default 1) so
+     operator talents and shift physics can react to them.
+   - Override lifecycle hooks for custom mechanics:
+     * `onUpdate(dt)` (remember to call `super.onUpdate(dt)`)
+     * `onAttack(target)`
+     * `onFatalDamage(attacker, damageType)` (return true for phase revives)
+2. Register it in `src/registry.js`:
+   - Import the class, then add to `ENEMIES` (key matches `enemyId` in
+     stage waves and `summonableEnemies`): `my_enemy: MyEnemy`
+   (Note: Any wave enemyId not registered falls back to a generic BaseEnemy.)
+3. Constructor contract: the enemy class must accept `(level = 0)` and need no
+   stage context. The stage selector previews enemies with `new MyEnemy(level)`.
+   Keep `name` short since it is drawn on the shape and shown in the menu.
+
+--- C. HOW TO ADD A NEW STAGE ---
+1. Create a new file: `src/stages/<stage_name>.js`
+   - Extend `BaseStage`.
+   - Define `grid` using tile codes:
+     0 = Wall | 1 = Ground | 2 = High Ground | 8 = Red Box | 9 = Blue Box
+   - Define `routes` (named arrays of `{ x, y, wait }` waypoints).
+   - Define `waves` (`{ time, enemyId, level, route }`).
+   - Optionally configure sandbox/practice options:
+     * `endless: true` (prevents automatic Victory/Defeat; top HUD displays
+       defeated + active enemy counts)
+     * `summonableEnemies: [{ id: 'shielded_soldier', defaultLevel: 0 }, ...]`
+       (enables the clickable enemy summon bar during the stage)
+   - Optionally define `sealedTiles` and `challengeRestrictions`:
+     * `bannedClasses: ['DEFENDER', ...]`
+     * `dpCostMultiplier: { GLOBAL: 1.0, GUARD: 1.5 }`
+     * `sealedTiles: [{ x: 2, y: 1 }]`
+     * `enemyLevelOffset: 1`
+     * `bossStatMultiplier: { hp: 1.3, atk: 1.2 }`
+     * `enemyStatMultiplier: { hp: 1.25, atk: 1.2 }`
+   - Optionally override `onStageStart(engine)`, `onStageTick(dt)`, and
+     `onDrawOverlay(ctx, tileSize)` for map gimmicks.
+2. Register it in `src/registry.js`:
+   - Import the stage class, then add to `STAGES`:
+     `{ id: 'my_stage', description: '...', create: (mode) => new MyStage(mode) }`
+     (set `supportsChallenge: false` if it has no Challenge Mode)
+
+
+--- D. ONE-FILE vs. ENGINE-EDIT: WHAT A UNIQUE OPERATOR / ENEMY NEEDS ---
+Goal: a new operator or enemy with its own mechanics (custom skill, animation,
+talent) should be 1 new file + 1 import + 1 registry line.
+
+Fits in the one file (no engine changes):
+ - Registering: 1 import + 1 line in OPERATORS / ENEMIES in registry.js. The
+   menu lists new operators automatically.
+ - Archetype flags: `ArchetypeEngine.applyArchetype` merges `traitOverrides` and
+   `moduleUpgrades` onto the operator as-is, and an unknown archetype name just
+   gets no preset flags. So an archetype built from existing flags can live in
+   the operator file. Adding an `ARCHETYPES` entry is optional tidying, and only
+   required if the engine itself must read a brand-new flag.
+ - Statuses: `SkillEffectEngine.applyStatus/hasStatus` accept ANY status name
+   (stored in `entity.statuses`, ticked down automatically, `statusImmunities`
+   respected). Storing a new status is free; its EFFECT is not (see below).
+ - Operators already respect STUN and FROZEN (no blocking, no attacking) and
+   COLD (slower attacks), so an enemy file can apply those to operators.
+ - Animation: `SkillEffectEngine.spawnMapObject({ duration, onTick, onDraw })`
+   (onDraw gets `obj.elapsed`) plus `setTimer(duration, cb)`, and operator /
+   enemy `draw()` overrides (see gladiia.js). `CombatEngine.spawnVisualEffect`
+   only knows 'LINE' and 'RING'; anything fancier goes through a map object.
+ - Stage access from an operator: `update(dt, stageEngine)` receives the
+   StageEngine (the Merchant archetype already edits `stageEngine.dp`). Cache it
+   in your own `update` (`this.stageEngine = stageEngine`) to change DP/life from
+   other hooks. Hooks called from SkillEffectEngine (onSkillStart etc.) are not
+   passed it directly.
+ - Shift physics, targeting queries and damage helpers in CombatEngine are all
+   callable from any file; applyShift respects walls/high ground for ground units.
+
+   - Passive skills, runtime redeploy-time getters, ASPD/ATK recompute, kill
+   credit (wrap your own damage calls and check `enemy.isDead` afterwards), flat
+   RES debuffs (store and restore per enemy) and fully custom slash animations
+   all work from the operator file (see sections 3J / 3K).
+
+Needs a small, one-off engine edit the first time:
+ - (DONE) Toggled skills: SkillEffectEngine.deactivateOperatorSkill + the
+   DEACTIVATE button in main.js updateInspector / btn-activate-skill handler.
+ - New status EFFECTS: BaseEnemy only reacts to STUN, FROZEN, BIND, SLOW and COLD
+   by name. A new status needs an `onUpdate` check in the enemy file or an edit in
+   BaseEnemy, or compose it from existing statuses (e.g. sleep = STUN).
+ - Enemies reaching the stage (spawn minions, change life/DP): BaseEnemy.update
+   gets no StageEngine. Suggested fix, 1 line: pass `engine: this` into
+   `CombatEngine.init({...})` in the StageEngine constructor, then use
+   `CombatEngine.state.engine`. NOT DONE YET.
+ - New SP types: only PER_SECOND, ON_ATTACK and ON_HIT exist (an unknown spType
+   never charges). SP-on-kill etc. can be faked by adding to `this.sp` in the
+   operator's own hooks; a clean version needs a SkillEffectEngine edit.
+ - Skills that need player input (pick a tile/direction): manual skills fire
+   instantly from the inspector button, so targeting needs a main.js change.
+ - Summons / tokens: there is no summoned-unit system. A simple one can be faked
+   with a map object that attacks via CombatEngine, but it cannot be blocked,
+   targeted or healed.
+ - Fully custom enemy movement: `onUpdate` runs BEFORE the base movement, so
+   teleports and speed changes are easy, but replacing movement means overriding
+   `update`. An enemy not flagged ranged only attacks whoever blocks it, so
+   custom attack patterns belong in `onUpdate`.
+ - Kill hooks: there is no engine-level "enemy defeated by X" event. Operators
+   only know about kills from damage they deal through their own wrappers, so
+   damage dealt by map objects, other operators or statuses is not credited.
+ - Silence / aggression: the SILENCE status is stored (Texas S1) but no enemy
+   reacts to it; "more likely to be targeted" (Kirin R Yato S2) is not modelled
+   because enemies only attack whoever blocks them.
+ - New tile types: StageEngine.draw only knows tile codes 0, 1, 2, 8, 9 and
+   CombatEngine.isWalkableTile treats 1, 8, 9 as walkable; a new terrain code
+   needs edits in both (stage `onDrawOverlay` can draw on top meanwhile).
+
+
+5. KNOWN NOTES / FUTURE IMPROVEMENTS
+--------------------------------------------------------------------------------
+- Menu flow: START builds fresh operator/stage instances from the selection
+  ({ stageId, mode, squad: [{ id, skill, moduleId }] }). The MENU button
+  returns to setup; RESTART and the NORMAL/CHALLENGE buttons reuse the same
+  squad. Last selection is remembered via localStorage (try/catch guarded).
+- `originium_slug` in `ep10_artillery.js` uses StageEngine's fallback BaseEnemy
+  (`StageEngine.createFallbackEnemy`, also used by the menu preview) until a
+  dedicated `src/enemies/originium_slug.js` file is added & registered.
+- In `practice_arena.js`, `shielded_soldier` and `butcher` only define `levels[0]`,
+  so selecting `Lv.1` or Challenge Mode (`enemyLevelOffset: 1`) falls back to
+  their Level 0 baseline stats (plus Challenge Mode `enemyStatMultiplier`),
+  while `hound_pro` scales to its dedicated Level 1 stats.
+- If double-clicking `index.html` without a local server is ever needed,
+  convert ES `import`/`export` files into ordered classic `<script>` tags.
+- Gladiia PLACEHOLDERS / unverified values (all at the top of gladiia.js):
+  * `S2_INTERVAL_BONUS = 0.5` (wiki only says the interval increases).
+  * `PULL_ARTS_PER_TILE = 0.15` (HOK-X pull damage per tile, xATK).
+  * Base attack range is still the old 4-tile line; only the S2 range is
+    taken from the wiki grid (own tile + 3x3 block starting 1 tile ahead).
+- Manual skills have no "valid target" check in main.js: activating Gladiia's S3
+  with no enemy in range spends the SP and spawns no tornado.
+- No enemy sets `race` yet, so Waves of Ægir's Sea Monster condition only
+  matters once a SEA_MONSTER enemy exists (the HOK-X module applies to all).
+- Potentials are supported by Gladiia's constructor but not exposed in the menu.
+- Stage selector previews show `summonableEnemies` at their `defaultLevel`
+  (plus the Challenge Mode offset). The in-stage Lv.0/Lv.1 toggle on the
+  practice arena can still change the level once the stage is running.
+- Enemy grades are relative to the registered roster (with floors). Adding a
+  much stronger enemy raises the reference max and can lower existing grades.
+- Open extensibility gaps (see section 4D): enemies have no StageEngine access
+  (suggested `engine: this` in CombatEngine.init), no summon/token system, no
+  player-targeted skills, and new statuses/SP types/tile codes need small
+  engine edits.
+- Kirin R Yato / Texas the Omertosa placeholders and assumptions:
+  * PASSIVE skills assume main.js does not show a manual-skill button for
+    `trigger: 'PASSIVE'` (check once; a stray button means main.js treats any
+    non-AUTO trigger as manual).
+  * `redeployTime` is a getter (free first redeploy, -20% after a kill). It
+    assumes StageEngine.retreatOperator reads `op.redeployTime` at retreat. If it
+    caches the value at deploy, those two module effects do nothing.
+  * Kirin S2 duration 3.5s is a design choice (the wiki gives none); change
+    BLADE_DANCE_DURATION / BLADE_DANCE_BURSTS at the top of kirin_r_yato.js.
+  * Kirin Arts Amplification: assumed linear over its hit count, applied to her
+    Arts damage only. COMBO_SECOND_DELAY (S1 6-hit combo) is a guess.
+  * Archdemon Mode with P5 and EXE-X: the higher base value is used, the module's
+    "while active" bonus is added on top.
+  * Texas debuffs (RES down, Silence DoT) end when she retreats or dies.
+  * Rush (Kirin S3) is visual only: her grid position does not change.
+  * Texas the Omertosa has no custom slash animations yet (Kirin R Yato has).
+- Fiammetta PLACEHOLDERS / assumptions (constants at the top of fiammetta.js):
+  * NORMAL_BULLET_SPEED = 13, BULLET_SPEED = 14 (Paenitete), REPONITE_SHELL_SPEED
+    = 9 tiles/s: the wiki gives no projectile speeds.
+  * REPONITE_SHELLS = 4 is cosmetic; a volley is one damage hit (lead shell).
+  * Provocate's "Attack Range +1 tile" is modelled as one extra column (x = 5)
+    across all three rows.
+  * Vigor uses HP >= 50% (inclusive). The wiki says "above 50%", but ART-X's HP
+    floor is exactly 50%, so a strict check would turn Vigor off at the floor.
+  * ART-X's 110% vs blocked enemies applies to normal attacks only, not skills.
+  * Paenitete fires the moment the skill is activated (no wait for the next
+    attack). Like every manual skill it has no "valid target" check.
+  * Reponite starts firing on the first frame after activation and then every
+    attack interval (COLD slows it, STUN/FROZEN pause it).
+  * The ARTILLERYMAN archetype preset has hitsAerial: true. Fiammetta overrides it
+    to false; fix the preset in ArchetypeEngine.js if no other Artilleryman
+    should hit aerial enemies.
+  * Splash radius for normal attacks is the preset's 1.2 (wiki gives none).
+  * Potentials are supported by her constructor but not exposed in the menu.
+- Name labels are text only: very small tile sizes may force the minimum 7px
+  font or truncation on long names.
+================================================================================

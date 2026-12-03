@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Minimalist Tactical TD Prototype</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Top HUD -->
+    <header id="top-hud">
+      <div class="hud-left">
+        <span id="stage-name" class="badge">Loading Stage...</span>
+        <div class="mode-toggle" role="group" aria-label="Stage Mode">
+          <button id="btn-mode-normal" class="btn active">NORMAL</button>
+          <button id="btn-mode-challenge" class="btn">CHALLENGE</button>
+        </div>
+        <button id="btn-restart" class="btn">RESTART</button>
+        <button id="btn-menu" class="btn">MENU</button>
+      </div>
+
+      <div class="hud-center">
+        <div id="boss-bar-container" class="hidden">
+          <div class="boss-header">
+            <span id="boss-name">BOSS</span>
+            <span id="boss-hp-text">0 / 0</span>
+          </div>
+          <div class="boss-hp-track">
+            <div id="boss-hp-fill"></div>
+          </div>
+        </div>
+        <div id="stage-banner" class="hidden"></div>
+      </div>
+
+      <div class="hud-right">
+        <div class="stat-pill">
+          <span class="label">ENEMIES</span>
+          <span id="enemy-counter" class="value">0 / 0</span>
+        </div>
+        <div class="stat-pill life">
+          <span class="label">LIFE</span>
+          <span id="life-counter" class="value">3</span>
+        </div>
+        <div class="speed-controls">
+          <button id="btn-pause" class="btn">PAUSE</button>
+          <button id="btn-speed-1x" class="btn active">1x</button>
+          <button id="btn-speed-2x" class="btn">2x</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Canvas Arena -->
+    <main id="arena-container">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Challenge Mode Warning Strip -->
+      <div id="cm-restrictions" class="hidden"></div>
+
+      <!-- 4-Way Directional Placement Selector -->
+      <div id="direction-selector" class="hidden">
+        <button class="dir-btn dir-up" data-dir="UP" title="Face Up (W/Up)">▲</button>
+        <button class="dir-btn dir-left" data-dir="LEFT" title="Face Left (A/Left)">◀</button>
+        <button class="dir-center" id="btn-confirm-deploy" title="Confirm (Enter)">✓</button>
+        <button class="dir-btn dir-right" data-dir="RIGHT" title="Face Right (D/Right)">▶</button>
+        <button class="dir-btn dir-down" data-dir="DOWN" title="Face Down (S/Down)">▼</button>
+        <button class="dir-cancel" id="btn-cancel-deploy" title="Cancel (Esc/Right-Click)">✕</button>
+      </div>
+
+      <!-- Deployed Operator Quick Panel -->
+      <aside id="operator-inspector" class="hidden">
+        <div class="inspector-header">
+          <div>
+            <strong id="insp-name">Operator</strong>
+            <span id="insp-meta" class="muted">CLASS · ARCHETYPE</span>
+          </div>
+          <button id="btn-close-inspector" class="icon-btn">✕</button>
+        </div>
+        <div class="inspector-stats">
+          <span>HP: <b id="insp-hp">0/0</b></span>
+          <span>ATK: <b id="insp-atk">0</b></span>
+          <span>DEF: <b id="insp-def">0</b></span>
+          <span>BLK: <b id="insp-block">0/0</b></span>
+        </div>
+        <div class="inspector-skill">
+          <div class="skill-row">
+            <span id="insp-skill-label">S3 (M1)</span>
+            <span id="insp-sp-text">0 / 0 SP</span>
+          </div>
+          <div class="sp-track">
+            <div id="insp-sp-fill"></div>
+          </div>
+        </div>
+        <div class="inspector-actions">
+          <button id="btn-activate-skill" class="btn primary">ACTIVATE SKILL</button>
+          <button id="btn-retreat-op" class="btn danger">RETREAT</button>
+        </div>
+      </aside>
+    </main>
+
+        <!-- Practice Enemy Summon Bar (only visible on sandbox stages) -->
+    <section id="enemy-summon-bar" class="hidden"></section>
+    
+    <!-- Bottom HUD: DP & Operator Cards -->
+    <footer id="bottom-hud">
+      <div id="dp-panel">
+        <div class="dp-top">
+          <span class="label">DP</span>
+          <span id="dp-value">12</span>
+        </div>
+        <div class="dp-bar-track">
+          <div id="dp-bar-fill"></div>
+        </div>
+        <div id="timescale-indicator">TIME: 1.0x</div>
+      </div>
+
+      <div id="operator-bar"></div>
+    </footer>
+  </div>
+
+  <!-- Pre-stage setup menu (filled in by src/menu.js) -->
+  <div id="menu-screen">
+    <div class="menu-shell">
+      <header class="menu-header">
+        <h1>OPERATION SETUP</h1>
+        <span class="menu-sub">Pick your squad, lock in each skill and module, then choose a stage. Skills and modules cannot be changed once the stage starts.</span>
+      </header>
+
+      <div class="menu-body">
+        <section class="menu-panel menu-panel-squad">
+          <div class="menu-panel-head">
+            <h2>SQUAD</h2>
+            <div class="menu-panel-tools">
+              <span id="menu-squad-count" class="menu-count">0 / 12</span>
+              <button id="btn-clear-squad" class="btn">CLEAR</button>
+            </div>
+          </div>
+          <div id="menu-class-filter" class="menu-filter"></div>
+          <div id="menu-operator-list" class="menu-list menu-op-grid"></div>
+        </section>
+
+        <section class="menu-panel menu-panel-stage">
+          <div class="menu-panel-head">
+            <h2>STAGE</h2>
+            <div class="mode-toggle" role="group" aria-label="Stage Mode">
+              <button id="btn-menu-mode-normal" class="btn active">NORMAL</button>
+              <button id="btn-menu-mode-challenge" class="btn">CHALLENGE</button>
+            </div>
+          </div>
+          <div id="menu-stage-list" class="menu-list"></div>
+          <div id="menu-stage-info"></div>
+        </section>
+      </div>
+
+      <footer class="menu-footer">
+        <span id="menu-summary"></span>
+        <button id="btn-start-stage" class="btn primary menu-start" disabled>START OPERATION</button>
+      </footer>
+    </div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
