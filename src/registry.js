@@ -1,54 +1,78 @@
-import { Gladiia } from './operators/gladiia.js';
-import { KirinRYato } from './operators/kirin_r_yato.js';
-import { TexasOmertosa } from './operators/texas_omertosa.js';
-import { FrostNova } from './enemies/frostnova.js';
-import { ShieldedSoldier } from './enemies/shielded_soldier.js';
-import { Butcher } from './enemies/butcher.js';
-import { HoundPro } from './enemies/hound_pro.js';
-import { MonsterMk2 } from './enemies/monster_mk2.js';
-import { Raptor } from './enemies/raptor.js';
-import { Ep10ArtilleryStage } from './stages/ep10_artillery.js';
-import { PracticeArenaStage } from './stages/practice_arena.js';
-import { Fiammetta } from './operators/fiammetta.js';
-import { Passenger } from './operators/passenger.js';
-import { VioletMizutsuneOrchid } from './operators/violet_mizutsune_orchid.js';
-import { Haruka } from './operators/haruka.js';
-import { Shu } from './operators/shu.js';
+/**
+ * Registry — the single catalog of Operators, Enemies and Stages.
+ *
+ * Files are loaded with dynamic import() and a try/catch per file, so a missing
+ * file (moved into a folder you zipped, deleted, or broken) is simply SKIPPED
+ * instead of crashing the whole game. Everything that imports this module
+ * (main.js, menu.js) waits for the loading to finish (top-level await), then
+ * sees only what actually loaded.
+ *
+ * To add content: create the file, then add ONE line to the matching list below.
+ *   operators / enemies:  ['file_name_without_js', 'ExportedClassName']
+ *   stages:               { id, className, description, ... }  (file name = id)
+ * To park content: move the file out of its folder. Nothing else to edit.
+ */
 
-export const OPERATORS = [
-  { id: 'gladiia', create: (skill, moduleId) => new Gladiia(skill, moduleId) },
-  { id: 'kirin_r_yato', create: (skill, moduleId) => new KirinRYato(skill, moduleId) },
-  { id: 'texas_omertosa', create: (skill, moduleId) => new TexasOmertosa(skill, moduleId) },
-  { id: 'fiammetta', create: (skill, moduleId) => new Fiammetta(skill, moduleId) },
-  { id: 'passenger', create: (skill, moduleId) => new Passenger(skill, moduleId) },
-  { id: 'violet_mizutsune_orchid', create: (skill, moduleId) => new VioletMizutsuneOrchid(skill, moduleId) },
-  { id: 'haruka', create: (skill, moduleId) => new Haruka(skill, moduleId) },
-  { id: 'shu', create: (skill, moduleId) => new Shu(skill, moduleId) },
+// ───────────── Content lists (one line per file) ─────────────
+const OPERATOR_FILES = [
+  ['gladiia', 'Gladiia'],
+  ['kirin_r_yato', 'KirinRYato'],
+  ['texas_omertosa', 'TexasOmertosa'],
+  ['fiammetta', 'Fiammetta'],
+  ['passenger', 'Passenger'],
+  ['violet_mizutsune_orchid', 'VioletMizutsuneOrchid'],
+  ['haruka', 'Haruka'],
+  ['shu', 'Shu'],
 ];
 
-export const STAGES = [
+const ENEMY_FILES = [
+  ['frostnova', 'FrostNova'],
+  ['shielded_soldier', 'ShieldedSoldier'],
+  ['butcher', 'Butcher'],
+  ['hound_pro', 'HoundPro'],
+  ['monster_mk2', 'MonsterMk2'],
+  ['raptor', 'Raptor'],
+  ['soldier', 'Soldier'],
+  ['crossbowman_leader', 'CrossbowmanLeader'],
+  ['mortar_leader', 'MortarLeader'],
+  ['infused_slug', 'InfusedSlug'],
+  ['originium_slug_b', 'OriginiumSlugB'],
+  ['acid_slug_a', 'AcidSlugA'],
+  ['infused_slug_a', 'InfusedSlugA'],
+  ['rabid_hound_pro', 'RabidHoundPro'],
+  ['caster', 'Caster'],
+  ['airborne_soldier_leader', 'AirborneSoldierLeader'],
+  ['caster_leader', 'CasterLeader'],
+  ['senior_caster', 'SeniorCaster'],
+  ['senior_caster_leader', 'SeniorCasterLeader'],
+];
+
+const STAGE_FILES = [
   {
     id: 'ep10_artillery',
+    className: 'Ep10ArtilleryStage',
     description: 'Artillery encounter with a FrostNova boss phase.',
     supportsChallenge: true,
-    create: (mode) => new Ep10ArtilleryStage(mode)
   },
   {
     id: 'practice_arena',
+    className: 'PracticeArenaStage',
     description: 'Sandbox arena with central high-ground blocks and clickable enemy summon cards.',
     supportsChallenge: true,
-    create: (mode) => new PracticeArenaStage(mode)
-  }
+  },
+  {
+    id: 'random_ops',
+    className: 'RandomOpsStage',
+    description: 'Randomly generated operation. Use RANDOMIZE inside the stage for a new one.',
+    supportsChallenge: true,
+    dynamic: true, // menu must not cache its preview; has a static reroll()
+  },
 ];
 
-export const ENEMIES = {
-  frostnova: FrostNova,
-  shielded_soldier: ShieldedSoldier,
-  butcher: Butcher,
-  hound_pro: HoundPro,
-  monster_mk2: MonsterMk2,
-  raptor: Raptor
-};
+// ───────────── Exports (filled in below, before anyone can read them) ─────────────
+export const OPERATORS = [];
+export const STAGES = [];
+export const ENEMIES = {};
 
 export function getOperatorEntry(id) {
   return OPERATORS.find(o => o.id === id) || null;
@@ -57,3 +81,49 @@ export function getOperatorEntry(id) {
 export function getStageEntry(id) {
   return STAGES.find(s => s.id === id) || null;
 }
+
+// ───────────── Loader ─────────────
+const skipped = [];
+
+// Returns the exported class, or null if the file is missing/broken.
+async function loadClass(folder, id, className) {
+  try {
+    const mod = await import(`./${folder}/${id}.js`);
+    const Cls = mod[className];
+    if (typeof Cls !== 'function') throw new Error(`no exported class "${className}"`);
+    return Cls;
+  } catch (err) {
+    skipped.push(`${folder}/${id}.js`);
+    console.warn(`[registry] skipped ${folder}/${id}.js — ${err.message}`);
+    return null;
+  }
+}
+
+const [operatorClasses, enemyClasses, stageClasses] = await Promise.all([
+  Promise.all(OPERATOR_FILES.map(([id, cls]) => loadClass('operators', id, cls))),
+  Promise.all(ENEMY_FILES.map(([id, cls]) => loadClass('enemies', id, cls))),
+  Promise.all(STAGE_FILES.map(s => loadClass('stages', s.id, s.className))),
+]);
+
+OPERATOR_FILES.forEach(([id], i) => {
+  const Cls = operatorClasses[i];
+  if (Cls) OPERATORS.push({ id, create: (skill, moduleId) => new Cls(skill, moduleId) });
+});
+
+ENEMY_FILES.forEach(([id], i) => {
+  const Cls = enemyClasses[i];
+  if (Cls) ENEMIES[id] = Cls;
+});
+
+STAGE_FILES.forEach(({ className, ...meta }, i) => {
+  const Cls = stageClasses[i];
+  if (!Cls) return;
+  const entry = { ...meta, create: (mode) => new Cls(mode) };
+  if (meta.dynamic && typeof Cls.reroll === 'function') entry.randomize = () => Cls.reroll();
+  STAGES.push(entry);
+});
+
+console.info(
+  `[registry] loaded ${OPERATORS.length} operators, ${Object.keys(ENEMIES).length} enemies, ${STAGES.length} stages` +
+  (skipped.length ? ` — skipped ${skipped.length} missing/broken file(s)` : '')
+);

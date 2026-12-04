@@ -31,7 +31,7 @@ function getOpMeta(entry) {
 
 function getStageMeta(entry, mode) {
   const key = `${entry.id}:${mode}`;
-  if (!stageMeta.has(key)) stageMeta.set(key, entry.create(mode));
+  if (entry.dynamic || !stageMeta.has(key)) stageMeta.set(key, entry.create(mode));
   return stageMeta.get(key);
 }
 
@@ -104,6 +104,7 @@ function getStageEnemies(stage, mode) {
     wanted.set(`${id}:${level}`, { id, level });
   };
   stage.waves.forEach(w => add(w.enemyId, w.level));
+  (stage.preplaced || []).forEach(p => add(p.enemyId, p.level));
   (stage.summonableEnemies || []).forEach(s => add(s.id, s.defaultLevel));
 
   const max = getStatMax();
@@ -386,7 +387,9 @@ function renderInfo() {
 
   const stage = getStageMeta(entry, state.mode);
   const lines = [
-    `Grid ${stage.cols} × ${stage.rows} · Waves ${stage.waves.length}`,
+    stage.waveCount
+      ? `Grid ${stage.cols} × ${stage.rows} · Waves ${stage.waveCount} · Enemies ${stage.waves.length + stage.preplaced.length}`
+      : `Grid ${stage.cols} × ${stage.rows} · Waves ${stage.waves.length}`,
     `Starting DP ${stage.startingDP} · Life ${stage.maxLife}`
   ];
 

@@ -1,4 +1,5 @@
 import { BaseStage } from '../entities/BaseStage.js';
+import { StageEngine } from '../engines/StageEngine.js';
 
 export class PracticeArenaStage extends BaseStage {
   constructor(mode = 'NORMAL') {
@@ -43,13 +44,27 @@ export class PracticeArenaStage extends BaseStage {
         enemyStatMultiplier: { hp: 1.25, atk: 1.2 }
       },
       waves: [],
+      // Enemies whose file is missing (parked in a zip) are left out of the summon bar
       summonableEnemies: [
         { id: 'shielded_soldier', defaultLevel: 0 },
         { id: 'butcher', defaultLevel: 0 },
         { id: 'hound_pro', defaultLevel: 0 },
         { id: 'monster_mk2', defaultLevel: 0 },
-        { id: 'raptor', defaultLevel: 0 }
-      ]
+        { id: 'raptor', defaultLevel: 0 },
+        { id: 'soldier', defaultLevel: 0 },
+        { id: 'crossbowman_leader', defaultLevel: 0 },
+        { id: 'mortar_leader', defaultLevel: 0 },
+        { id: 'infused_slug', defaultLevel: 0 },
+        { id: 'infused_slug_a', defaultLevel: 0 },
+        { id: 'rabid_hound_pro', defaultLevel: 0 },
+        { id: 'originium_slug_b', defaultLevel: 0 },
+        { id: 'caster', defaultLevel: 0 },
+        { id: 'airborne_soldier_leader', defaultLevel: 0 },
+        { id: 'caster_leader', defaultLevel: 0 },
+        { id: 'senior_caster', defaultLevel: 0 },
+        { id: 'senior_caster_leader', defaultLevel: 0 },
+        { id: 'acid_slug_a', defaultLevel: 0 },
+      ].filter(e => StageEngine.enemyRegistry.has(e.id))
     });
   }
 

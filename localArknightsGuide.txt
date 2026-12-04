@@ -322,7 +322,7 @@ Layering: `registry` (content catalog) → `main/menu` (UI + loop) → `StageEng
 - **Rules:** `getTotalWaves`, `getEffectiveOperatorCost(op)` (CM: `ceil(cost × GLOBAL × classMult)`), `isClassBanned`, `isTileSealed(x,y)` (stage + CM sealed tiles), `canDeployOperatorAt(op,x,y)` (not banned/sealed/occupied + `op.canDeployOnTile`).
 - **Operators:** `deployOperator(op,x,y,dir)` (spends DP, resets hp/sp/skill/blocks/statuses, `onDeploy`), `retreatOperator(op, wasDefeated)` (frees blocked enemies, sets `redeployRemaining`, refunds `floor(deployedCost × refundDPOnRetreat)` DP unless defeated, `onRetreat`).
 - **Enemies:** `createEnemyInstance(id, baseLevel)` (registry lookup or fallback; applies CM level offset + `enemyStatMultiplier`/`bossStatMultiplier`), `spawnEnemy(id,{level,route})`, `spawnEnemyFromWave(wave)`, `clearEnemies()`, `getActiveBoss()`.
-- **Loop/Draw:** `update(dt)`, `getUpcomingWaveIndicators()`, `drawWaveIndicators(ctx,ts)` (colored dashed route per route name, arrows, wait-rings, label `WAVE n · ENEMY · t s`), `draw(ctx, tileSize, uiState)` (`uiState`: `deployCandidate, pendingPreviewOp, selectedOperator`).
+- **Loop/Draw:** `update(dt)`, `getUpcomingWaveIndicators()`, `drawWaveIndicators(ctx,ts)` (colored dashed route per route name, arrows, wait-rings, label `WAVE n · t s`), `draw(ctx, tileSize, uiState)` (`uiState`: `deployCandidate, pendingPreviewOp, selectedOperator`).
 - Endless stages: no win/loss; life resets to max when it hits 0.
 
 ### 11.2 `CombatEngine` (all static)
@@ -421,6 +421,7 @@ Layering: `registry` (content catalog) → `main/menu` (UI + loop) → `StageEng
 | id | CM? | Notes |
 | :--- | :--- | :--- |
 | `ep10_artillery` ☆ | yes | Artillery encounter with a FrostNova boss phase. |
+| `random_ops` ★ | yes | Seeded random stage; rerolled only by in-stage RANDOMIZE. Pulls enemies from `StageEngine.enemyRegistry` (`randomizable = false` opts out). Registry entry flags: `dynamic`, `randomize()`. Optional stage fields: `preplaced[{enemyId,level,route,dormant}]`, `waveCount`, wave `group` (entries sharing it get one route warning per lane). 20–100 enemies per stage. |
 | `practice_arena` ☆ | yes | Endless sandbox; central high-ground blocks; `summonableEnemies` enables the summon bar. |
 
 ---

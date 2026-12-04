@@ -49,9 +49,9 @@ export class BaseEnemy {
     this.isInvulnerable = false;
     this.statuses = new Map();
 
-    // Aerial behaviour (only used when isAerial): hover animation + attack pause.
-    // attackPause = [min, max] seconds an aerial enemy hangs in place after attacking.
-    this.attackPause = config.attackPause ?? [0.5, 0.8];
+    // attackPause = [min, max] seconds a RANGED or aerial enemy stops in place after
+    // attacking. animTime / bobPhase drive the aerial hover animation.
+    this.attackPause = config.attackPause ?? (this.isRanged ? [0.5, 1.0] : [0.5, 0.8]);
     this.attackPauseTimer = 0;
     this.animTime = 0;
     this.bobPhase = Math.random() * Math.PI * 2;
@@ -171,7 +171,7 @@ export class BaseEnemy {
 
       if (target) {
         this.attackTimer = this.attackInterval;
-        if (this.isAerial) {
+        if (this.isRanged || this.isAerial) {
           const [lo, hi] = this.attackPause;
           this.attackPauseTimer = lo + Math.random() * (hi - lo);
         }

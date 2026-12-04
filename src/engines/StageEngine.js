@@ -33,6 +33,12 @@ export class StageEngine {
     });
   }
 
+  // Unmodified Lv.0 instance of a registered enemy (used by random stages)
+  static createEnemyInstancePreview(enemyId) {
+    const EnemyClass = this.enemyRegistry.get(enemyId);
+    return EnemyClass ? new EnemyClass(0) : null;
+  }
+
   constructor(stage) {
     this.stage = stage;
     this.elapsed = 0;
@@ -58,10 +64,20 @@ export class StageEngine {
     });
     SkillEffectEngine.reset();
     this.stage.onStageStart(this);
+    this.spawnPreplaced();
+  }
+
+  // Enemies already on the map at stage start: idle until dormantTimer runs out
+  spawnPreplaced() {
+    for (const p of this.stage.preplaced || []) {
+      const enemy = this.spawnEnemy(p.enemyId, { level: p.level || 0, route: p.route });
+      if (!enemy) continue;
+      enemy.dormantTimer = p.dormant;
+    }
   }
 
   getTotalWaves() {
-    return this.stage.waves.length;
+    return this.stage.waves.length + (this.stage.preplaced?.length || 0);
   }
 
   getEffectiveOperatorCost(op) {
@@ -90,6 +106,7 @@ export class StageEngine {
     if (this.isClassBanned(op.class)) return false;
     if (this.isTileSealed(x, y)) return false;
     if (this.operators.some(o => !o.isDead && o.x === x && o.y === y)) return false;
+    if (this.enemies.some(e => e.dormantTimer > 0 && Math.round(e.x) === x && Math.round(e.y) === y)) return false;
     const tileType = this.stage.getTile(x, y);
     return op.canDeployOnTile(tileType);
   }
@@ -231,7 +248,14 @@ export class StageEngine {
     // Update Enemies
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
-      enemy.update(dt);
+      if (enemy.dormantTimer > 0) {
+        // Skips enemy.update entirely: no movement, attacks or skills
+        enemy.dormantTimer -= dt;
+        enemy.animTime += dt;
+        SkillEffectEngine.updateEntityStatuses(enemy, dt);
+      } else {
+        enemy.update(dt);
+      }
       if (enemy.reachedGoal) {
         this.life = Math.max(0, this.life - enemy.lifeCost);
         this.enemiesLeaked += 1;
@@ -262,8 +286,17 @@ export class StageEngine {
   // Waves that are close enough to spawning to show their route indicator
   getUpcomingWaveIndicators() {
     const out = [];
+    // Entries sharing a `group` are one wave: warn once per lane, before its first spawn
+    const shown = new Set();
     this.stage.waves.forEach((wave, index) => {
-      if (this.spawnedWaveIndices.has(index)) return;
+      if (wave.group !== undefined) {
+        const first = this.stage.waves.find(w => w.group === wave.group);
+        const key = `${wave.group}:${wave.route}`;
+        if (shown.has(key)) return;
+        shown.add(key);
+        wave = { ...wave, time: first.time };
+      }
+      if (this.spawnedWaveIndices.has(index) || (wave.group !== undefined && this.elapsed >= wave.time)) return;
       const timeLeft = wave.time - this.elapsed;
       if (timeLeft > this.waveIndicatorLead || timeLeft < 0) return;
       const sinceShown = this.waveIndicatorLead - timeLeft;
@@ -343,11 +376,11 @@ export class StageEngine {
         }
       });
 
-      // Label at the spawn point: wave number, enemy, countdown
+      // Label at the spawn point: wave number and countdown
       const key = `${route[0].x},${route[0].y}`;
       const slot = labelSlots.get(key) || 0;
       labelSlots.set(key, slot + 1);
-      const text = `WAVE ${index + 1} · ${String(wave.enemyId).replace(/_/g, ' ').toUpperCase()} · ${timeLeft.toFixed(1)}s`;
+      const text = `WAVE ${wave.group ?? index + 1} · ${timeLeft.toFixed(1)}s`;
       const fs = Math.max(9, Math.floor(tileSize * 0.14));
       ctx.font = `bold ${fs}px sans-serif`;
       const tw = ctx.measureText(text).width + 10;

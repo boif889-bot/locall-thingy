@@ -68,6 +68,7 @@ function initStage(mode = currentMode) {
   summonLevel = 0;
 
   stageNameEl.textContent = stage.name;
+  document.getElementById('btn-randomize').classList.toggle('hidden', !getStageEntry(selection.stageId).randomize);
   updateModeButtons();
   updateSpeedButtons();
   updateChallengeBanner();
@@ -97,6 +98,8 @@ function updateChallengeBanner() {
     if (cr.enemyLevelOffset) parts.push(`Enemy Lv +${cr.enemyLevelOffset}`);
     if (cr.bossStatMultiplier) parts.push('Boss Enhanced');
     if (cr.enemyStatMultiplier) parts.push('Enemies Enhanced');
+    if (cr.sealedTiles?.length) parts.push(`Sealed: ${cr.sealedTiles.length}`);
+    if (cr.dpCostMultiplier?.GLOBAL > 1) parts.push(`DP Cost ×${cr.dpCostMultiplier.GLOBAL}`);
     cmBannerEl.textContent = `CHALLENGE MODE: ${parts.join(' · ')}`;
     cmBannerEl.classList.remove('hidden');
   } else {
@@ -116,7 +119,7 @@ function resizeCanvas() {
   const { cols, rows } = stageEngine.stage;
   const maxW = arenaContainer.clientWidth - 32;
   const maxH = arenaContainer.clientHeight - 32;
-  tileSize = Math.max(48, Math.min(110, Math.floor(Math.min(maxW / cols, maxH / rows))));
+  tileSize = Math.max(32, Math.min(110, Math.floor(Math.min(maxW / cols, maxH / rows))));
   canvas.width = cols * tileSize;
   canvas.height = rows * tileSize;
   positionDirectionSelector();
@@ -521,6 +524,12 @@ document.getElementById('btn-menu').addEventListener('click', goToMenu);
 document.getElementById('btn-mode-normal').addEventListener('click', () => initStage('NORMAL'));
 document.getElementById('btn-mode-challenge').addEventListener('click', () => initStage('CHALLENGE'));
 document.getElementById('btn-restart').addEventListener('click', () => initStage(currentMode));
+
+document.getElementById('btn-randomize').addEventListener('click', (e) => {
+  e.currentTarget.blur(); // so Space still means pause
+  getStageEntry(selection.stageId).randomize?.();
+  initStage(currentMode);
+});
 
 document.getElementById('btn-pause').addEventListener('click', () => {
   isPaused = !isPaused;
