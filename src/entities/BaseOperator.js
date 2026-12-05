@@ -57,6 +57,8 @@ export class BaseOperator {
     this.isDead = false;
     this.deployOrder = 0;
     this.deployedCost = this.cost;
+    this.deployedBaseCost = this.cost; // cost before redeploy scaling (used by refundBasis 'BASE')
+    this.deployCount = 0;              // times deployed this stage (retreat or death both count)
     this.redeployRemaining = 0;
 
     this.sp = 0;
@@ -92,8 +94,16 @@ export class BaseOperator {
     if (SkillEffectEngine.hasStatus(this, 'STUN') || SkillEffectEngine.hasStatus(this, 'FROZEN')) {
       return 0;
     }
-    return this.block;
+    // Ally auras may add block (e.g. Myrtle's BEA-X).
+    let block = this.block;
+    for (const source of CombatEngine.state.operators) {
+      if (source.isDead) continue;
+      block = source.modifyAllyBlock(this, block);
+    }
+    return block;
   }
+
+  modifyAllyBlock(ally, block) { return block; }
 
   getWorldRangeTiles() {
     return this.range.map(({ x: rx, y: ry }) => {
@@ -188,7 +198,18 @@ export class BaseOperator {
   // Lifecycle Hooks
   onDeploy() {}
 
+  // Default normal attack. Repeats `hitsPerAttack` times (Swordmaster = 2).
   onAttack(primaryTarget) {
+    const hits = Math.max(1, this.hitsPerAttack || 1);
+    for (let h = 0; h < hits; h++) {
+      let target = primaryTarget;
+      if (h > 0 && target.isDead) target = CombatEngine.getPrimaryTarget(this);
+      if (!target) break;
+      this.hitOnce(target);
+    }
+  }
+
+  hitOnce(primaryTarget) {
     let targetCount = 1;
     if (this.attackTargetCount === 'BLOCK_COUNT') targetCount = this.getEffectiveBlock() || 1;
     else if (this.attackTargetCount === 'ALL_IN_RANGE') targetCount = Infinity;

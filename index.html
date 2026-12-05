@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Minimalist Tactical TD Prototype</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -55,6 +55,9 @@
     <main id="arena-container">
       <canvas id="game-canvas"></canvas>
 
+      <!-- Dims the stage while a deployed operator is selected -->
+      <div id="stage-dim"></div>
+
       <!-- Challenge Mode Warning Strip -->
       <div id="cm-restrictions" class="hidden"></div>
 
@@ -93,8 +96,8 @@
           </div>
         </div>
         <div class="inspector-actions">
-          <button id="btn-activate-skill" class="btn primary">ACTIVATE SKILL</button>
-          <button id="btn-retreat-op" class="btn danger">RETREAT</button>
+          <button id="btn-activate-skill" class="btn primary icon-action" title="Activate skill" aria-label="Activate skill">⚡</button>
+          <button id="btn-retreat-op" class="btn danger icon-action" title="Retreat" aria-label="Retreat">↩</button>
         </div>
       </aside>
     </main>

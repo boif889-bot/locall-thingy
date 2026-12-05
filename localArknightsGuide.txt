@@ -43,9 +43,10 @@ A zero-build, modular **Vanilla JavaScript + HTML5 Canvas** Tower Defense protot
     │   ├── BaseEnemy.js        Multi-level enemy base class, pathing & combat
     │   └── BaseStage.js        Base class for map grid, routes, waves & CM rules
     ├── utils/
-    │   └── drawLabel.js        Upright auto-shrinking name labels on shapes
+    │   ├── drawLabel.js        Upright auto-shrinking name labels on shapes
+    │   └── swordFx.js          Shared slash / arc / strike-down VFX + diamondRange() (Swordmasters)
     ├── operators/              1 file per Operator (stats, skills, talents, custom VFX)
-    │                           gladiia, kirin_r_yato, texas_omertosa, fiammetta, haruka
+    │                           gladiia, kirin_r_yato, texas_omertosa, fiammetta, haruka, chen, irene
     ├── enemies/                1 file per Enemy / Boss (levels, AI, custom VFX)
     │                           frostnova, shielded_soldier, butcher, hound_pro
     └── stages/                 1 file per Stage (map, waves, CM, gimmicks)
@@ -319,8 +320,8 @@ Layering: `registry` (content catalog) → `main/menu` (UI + loop) → `StageEng
 ### 11.1 `StageEngine` (static + instance)
 - **Static:** `enemyRegistry` (Map), `registerEnemy(id, Class)`, `createFallbackEnemy(id, level)` (Lv0 hp1600/atk240/def80, Lv1 hp2200/atk300/def110; used for unregistered ids + menu).
 - **State:** `stage, elapsed, dp, dpTimer, life, operators[], enemies[], spawnedWaveIndices, enemiesDefeated, enemiesLeaked, deployCounter, status ('RUNNING'|'VICTORY'|'DEFEAT'), waveIndicatorLead`.
-- **Rules:** `getTotalWaves`, `getEffectiveOperatorCost(op)` (CM: `ceil(cost × GLOBAL × classMult)`), `isClassBanned`, `isTileSealed(x,y)` (stage + CM sealed tiles), `canDeployOperatorAt(op,x,y)` (not banned/sealed/occupied + `op.canDeployOnTile`).
-- **Operators:** `deployOperator(op,x,y,dir)` (spends DP, resets hp/sp/skill/blocks/statuses, `onDeploy`), `retreatOperator(op, wasDefeated)` (frees blocked enemies, sets `redeployRemaining`, refunds `floor(deployedCost × refundDPOnRetreat)` DP unless defeated, `onRetreat`).
+- **Rules:** `getTotalWaves`, `getBaseEffectiveCost(op)` (CM: `ceil(cost × GLOBAL × classMult)`), `getEffectiveOperatorCost(op)` (base cost × redeploy scaling: 1st deploy ×1, 1st redeploy ×1.5, 2nd+ ×2, relative to base, `ceil`, capped at 99; skipped if `redeployCostScaling === false`), `isClassBanned`, `isTileSealed(x,y)` (stage + CM sealed tiles), `canDeployOperatorAt(op,x,y)` (not banned/sealed/occupied + `op.canDeployOnTile`).
+- **Operators:** `deployOperator(op,x,y,dir)` (spends DP, records `deployedCost` / `deployedBaseCost`, increments `deployCount`, resets hp/sp/skill/blocks/statuses, `onDeploy`), `retreatOperator(op, wasDefeated)` (frees blocked enemies, sets `redeployRemaining`, refunds `floor(basis × refundDPOnRetreat)` DP unless defeated, where basis = `deployedBaseCost` if `refundBasis === 'BASE'` else `deployedCost`, `onRetreat`).
 - **Enemies:** `createEnemyInstance(id, baseLevel)` (registry lookup or fallback; applies CM level offset + `enemyStatMultiplier`/`bossStatMultiplier`), `spawnEnemy(id,{level,route})`, `spawnEnemyFromWave(wave)`, `clearEnemies()`, `getActiveBoss()`.
 - **Loop/Draw:** `update(dt)`, `getUpcomingWaveIndicators()`, `drawWaveIndicators(ctx,ts)` (colored dashed route per route name, arrows, wait-rings, label `WAVE n · t s`), `draw(ctx, tileSize, uiState)` (`uiState`: `deployCandidate, pendingPreviewOp, selectedOperator`).
 - Endless stages: no win/loss; life resets to max when it hits 0.
@@ -339,11 +340,11 @@ Layering: `registry` (content catalog) → `main/menu` (UI + loop) → `StageEng
 - **Map objects:** `spawnMapObject({duration, onTick(dt,obj), onDraw(ctx,ts,obj), ...custom})` (auto-removed after `duration`; `obj.elapsed` available), `update(dt)`, `draw(ctx,ts)`.
 - **Timers:** `setTimer(seconds, callback)`.
 - **Statuses:** `applyStatus(entity, type, duration)` (ignores `statusImmunities`; keeps max duration; COLD applied while COLD → becomes FROZEN), `hasStatus`, `updateEntityStatuses(entity, dt)`.
-- **Skills:** `updateOperatorSkill(op, dt)` (ticks active skill timer → `onSkillTick`/`onSkillEnd`; PER_SECOND SP; AUTO trigger), `onOperatorAttack(op)` (ON_ATTACK +1 SP), `onOperatorHit(op)` (ON_HIT +1 SP), `activateOperatorSkill(op)` (instant skill when `duration === 0`: start+end same frame), `deactivateOperatorSkill(op)` (only if `toggle: true`).
+- **Skills:** `updateOperatorSkill(op, dt)` (ticks active skill timer → `onSkillTick`/`onSkillEnd`; PER_SECOND SP; AUTO trigger), `onOperatorAttack(op)` (ON_ATTACK: +1 SP per attack, regardless of `hitsPerAttack`), `onOperatorHit(op)` (ON_HIT +1 SP), `gainSp(op, amount, spTypes?)` (shared SP gain; use it in talents that hand SP to allies; calls the operator's optional `onSpOverflow(amount)` when SP can't be stored, for stored-charge skills), `activateOperatorSkill(op)` (instant skill when `duration === 0`: start+end same frame), `deactivateOperatorSkill(op)` (only if `toggle: true`).
 
 ### 11.4 `ArchetypeEngine`
 - `CLASSES` (deployType, defaultDamageType, color) · `DEFAULT_TRAIT_FLAGS` · `ARCHETYPES` · `applyArchetype(op, class, archetype, moduleUpgrades, overrides)` · `canDeployOnTile(op, tile)` (tile 1 = MELEE/BOTH, tile 2 = RANGED/BOTH).
-- **Trait flags:** `deployTypeOverride, damageType, hitsAerial, prioritizeAerial, attackTargetCount (n | 'BLOCK_COUNT' | 'ALL_IN_RANGE'), splashRadius, blocksOnlyDuringSkill, canAttackOnlyDuringSkill, cannotBlock, healsElemental, refundDPOnRetreat, dpDrainInterval, redeployTime, unhealableByAllies`.
+- **Trait flags:** `deployTypeOverride, damageType, hitsAerial, prioritizeAerial, attackTargetCount (n | 'BLOCK_COUNT' | 'ALL_IN_RANGE'), hitsPerAttack (1; SWORDMASTER = 2), splashRadius, blocksOnlyDuringSkill, canAttackOnlyDuringSkill, cannotBlock, healsElemental, refundDPOnRetreat, refundBasis ('CURRENT' | 'BASE'), redeployCostScaling (true), dpDrainInterval, redeployTime, unhealableByAllies`.
 - **Classes (8):** VANGUARD, GUARD, DEFENDER, SNIPER, CASTER, MEDIC, SUPPORTER, SPECIALIST.
 - **Archetypes:** VANGUARD(5) PIONEER CHARGER TACTICIAN STANDARD_BEARER AGENT · GUARD(14) DREADNOUGHT CENTURION LORD ARTS_FIGHTER INSTRUCTOR BRAWLER MUSHA SOLOBLADE SWORDMASTER REAPER LIBERATOR CRUSHER EARTHSHAKER PRIMAL_GUARD · DEFENDER(8) PROTECTOR GUARDIAN JUGGERNAUT ARTS_PROTECTOR DUELIST FORTRESS SENTINEL_PROTECTOR PRIMAL_PROTECTOR · SNIPER(9) MARKSMAN ARTILLERYMAN DEADEYE HEAVYSHOOTER SPREADSHOOTER FLINGER BESIEGER HUNTER LOOPSHOOTER · CASTER(9) CORE_CASTER SPLASH_CASTER BLAST_CASTER CHAIN_CASTER MECH_ACCORD PHALANX_CASTER MYSTIC_CASTER PRIMAL_CASTER SHAPER_CASTER · MEDIC(7) ST_MEDIC MEDIC MULTI_TARGET_MEDIC THERAPIST WANDERING_MEDIC INCANTATION_MEDIC CHAIN_MEDIC · SUPPORTER(7) DECEL_BINDER HEXER SUMMONER BARD ABJURER ARTIFICER RITUALIST · SPECIALIST(10) EXECUTOR PUSH_STROKER HOOKMASTER AMBUSHER GEEK MERCHANT TRAPMASTER DOLLKEEPER ALCHEMIST SKY_RANGER.
 - Note: `ARTILLERYMAN` preset has `hitsAerial: true`; Fiammetta overrides it to `false` via `traitOverrides`.
@@ -356,10 +357,10 @@ Layering: `registry` (content catalog) → `main/menu` (UI + loop) → `StageEng
 ### 11.6 `BaseOperator`
 - **Config keys:** `id, name, class, archetype, level, tags, cost, block, hp, atk, def, res, attackInterval, range[{x,y}], modules, equippedModule, modulesUnlocked, skills, equippedSkill, moduleUpgrades, traitOverrides`.
 - **Skill config keys:** `spType ('PER_SECOND'|'ON_ATTACK'|'ON_HIT'|'PASSIVE')`, `spCost, initSp, duration, trigger ('MANUAL'|'AUTO'|'PASSIVE'), toggle, mastery, name`, plus any custom numbers you read yourself.
-- **Runtime fields:** `x, y, direction, isDeployed, isDead, deployOrder, deployedCost, redeployRemaining, sp, skillActive, skillTimer, attackTimer, dpDrainTimer, blockedEnemies[], statuses (Map)`.
+- **Runtime fields:** `x, y, direction, isDeployed, isDead, deployOrder, deployedCost, deployedBaseCost, deployCount, redeployRemaining, sp, skillActive, skillTimer, attackTimer, dpDrainTimer, blockedEnemies[], statuses (Map)`.
 - **Methods:** `getEquippedSkillConfig`, `getEquippedModuleConfig`, `canDeployOnTile`, `getEffectiveBlock` (0 if dead / `cannotBlock` / `blocksOnlyDuringSkill` inactive / STUN / FROZEN), `getWorldRangeTiles` (rotates local range by direction; local +x = forward), `getDirectionAngle`, `takeDamage` (runs ally damage modifiers → `onOperatorHit` → `onFatalDamage`), `update` (statuses → skill → Merchant DP drain 3 DP per `dpDrainInterval` → stun check → attack/heal loop; COLD = ×0.7 attack speed), `applyIncomingDamageModifiers`, `draw` (shape by class, name, FROZEN box, HP/SP bars).
 - **Hooks:** `onDeploy, onAttack(primary), onFatalDamage, onSkillStart, onSkillTick(dt), onSkillEnd, onRetreat, modifyAllyIncomingDamage(ally, amount, attacker, type)`.
-- **Default `onAttack`:** respects `attackTargetCount` / `splashRadius`, damages with `CombatEngine.dealDamage`.
+- **Default `onAttack`:** repeats `hitsPerAttack` times, each via `hitOnce`, which respects `attackTargetCount` / `splashRadius` and damages with `CombatEngine.dealDamage`.
 - Draw shapes: DEFENDER square · MEDIC circle · SNIPER/CASTER triangle · others diamond.
 
 ### 11.7 `BaseEnemy`
@@ -404,6 +405,8 @@ Layering: `registry` (content catalog) → `main/menu` (UI + loop) → `StageEng
 | :--- | :--- | :--- |
 | `fiammetta` ★ | SNIPER · ARTILLERYMAN (ground-only override) | Constructor `(skill='S3', module=null, potential=0)`. Modules `ART_X` (blockedAtkMult, HP floor, Vigor) / `ART_Y` (ignore 100 DEF, Herald ASPD). All skills ON_ATTACK SP. **S1** Provocate (30s, +75% ATK, range +1 col). **S2** Paenitete (instant: projectile + 5 incendiary marks + big blast). **S3** Reponite (toggle, replaces normal attacks with a barrage at max-range tile; outer/inner radius damage). Talents: Sufferer of Tribulations (HP drains 0.5%/0.1s to a floor), Vigor (ATK% by HP tier, doubled >80%), Herald (ASPD). Local helpers: `burst`, `muzzleFlash`, `launchShot` (projectile with `onArrive`), `strike` (custom damage, DEF-ignore, snapshot ATK). |
 | `haruka` ★ | SUPPORTER · ABJURER | Constructor `(skill='S3', module=null, potential=0)`. Module `BLS_Y` (2 targets, SP-on-pop chance). Runs her OWN attack loop (`attackTimer = 1e6` parks BaseOperator's; `tickRhythm`) so trait heals are 75% ATK and Fleeting Foam shares the attack rhythm. **Bubbles**: per-ally `Map` {pct, snapshot atk, pop timer}; Sanctuary = % damage reduction applied in `modifyAllyIncomingDamage` (enemy sources only); pops 0.5s after a ≥1 dmg hit (deadline stored as a game-clock time `popAt`, using `stageEngine.elapsed` once it is seen advancing, else an own accumulated clock) → Soaring Fireworks heal (+ module SP chance, + S1 pass-on). **S1** +50 ASPD, pop passes bubble to adjacent ally. **S2** toggle skill: 1st activation 24s (via `skills.S2.duration`), later unlimited +30% ATK; every heal also deals 200% Arts to 3 enemies (r 1.7, hits aerial); +1 heal/foam targets. **S3** range/ATK/interval boost, Sanctuary ×1.8, attackers of bubbles get global `LEVITATE` (4s) + 70% ATK/s Arts DoT (`levitateDots`, tied to the status). Bubble visuals = one persistent map object (generation-guarded). |
+| `chen` ★ | GUARD · SWORDMASTER | Constructor `(skill='S3', module=null, potential=0)`. Module `SWO_X`. Double hit, +1 SP per attack. **Scolding** gives +1 SP to every deployed ally with an ON_ATTACK/ON_HIT skill via `SkillEffectEngine.gainSp` (3 s + self SP with module). **Blade Art** physical dodge in `takeDamage`. **S1** AUTO 'next attack' = `empowered` flag set in `onSkillStart` (instant skill). **S2** instant, temporary range swap, Arts then Physical. **S3** timed 10 slashes: invulnerable, no block (`getEffectiveBlock`), Stun/Freeze immune; aborts + refunds SP if nothing is in range. |
+| `irene` ★ | GUARD · SWORDMASTER | Constructor `(skill='S3', module=null, potential=0)`. Module `SWO_X`. **Flames of Castigation** via local `strike()` (temporary DEF ignore, 100% vs aerial). **Sword of Cleansing** ASPD doubles with `race: 'SEA_MONSTER'` enemies. **S1** next-attack double hit + levitate. **S2** 2 stored charges (`charges`/`chargeAcc`, `onSpOverflow`, sp held at spCost while a charge is ready). **S3** timed Judgment: levitate then 12 bombardments (random target, 1.1 splash, hits aerial), aborts + refunds SP if nothing is in range, module SP refund after an aerial kill. |
 | `gladiia` ☆ | (see file) | Aura via `modifyAllyIncomingDamage` (Waves of Ægir); S3 persistent tornado map object; tag-based talents. |
 | `kirin_r_yato` ☆ | (see file) | PASSIVE skill auto-start on deploy; dynamic ATK/ASPD; custom attack rhythm; slash/arc/bolt/trail VFX helpers. |
 | `texas_omertosa` ☆ | (see file) | PASSIVE skill; custom damage wrapper with kill credit. |
@@ -430,7 +433,8 @@ Layering: `registry` (content catalog) → `main/menu` (UI + loop) → `StageEng
 
 ### 13.1 Economy & deployment
 - DP starts at `stage.startingDP`, +1/sec, capped 99. Cost shown/charged = `getEffectiveOperatorCost` (CM multipliers).
-- Retreat refunds `floor(deployedCost × refundDPOnRetreat)` (default 0.5; CHARGER 1.0; AGENT 0.8; MERCHANT 1.0); death refunds nothing. Both start `redeployRemaining = redeployTime` (default 70 s; AGENT 35; EXECUTOR 18; MERCHANT 25; DOLLKEEPER 35).
+- **Redeploy cost:** 1st deploy = base (after CM), 1st redeploy ×1.5, 2nd+ ×2 (relative to base, not compounding), `ceil`, hard cap 99. Death and retreat both count as a deployment (`deployCount`). Example, base 10: 10 → 15 → 20 → 20. The operator card cost turns red while scaled above base.
+- Retreat refunds `floor(basis × refundDPOnRetreat)` (default 0.5 of the cost paid this deployment; CHARGER 1.0 of **base** cost, or of current cost if its CHG-X module sets `refundBasis: 'CURRENT'`; AGENT 0.8; EXECUTOR 0.5, 0.8 with EXE-X via `moduleUpgrades: { refundDPOnRetreat: 0.8 }`; MERCHANT 0); death refunds nothing. Both start `redeployRemaining = redeployTime` (default 70 s; AGENT 35; EXECUTOR 18; MERCHANT 25; DOLLKEEPER 35).
 - Deployable tiles: Ground (1) for MELEE, High Ground (2) for RANGED, BOTH = either. Can't deploy on sealed, occupied, or banned-class.
 - Deploy resets: hp = max, sp = 0, skill off, blocks cleared, statuses cleared → set `initSp` in `onDeploy`.
 
@@ -456,7 +460,7 @@ Layering: `registry` (content catalog) → `main/menu` (UI + loop) → `StageEng
 - Enemies without `RANGED` only attack their blocker.
 
 ### 13.5 SP & skills
-- Types: PER_SECOND (auto-charges), ON_ATTACK (+1 per attack), ON_HIT (+1 per hit taken), PASSIVE (spCost 0). Triggers: MANUAL (button), AUTO (fires at full SP), PASSIVE (you start it in `onDeploy`).
+- Types: PER_SECOND (auto-charges), ON_ATTACK (offensive recovery: +1 per attack, even for double-hit Swordmasters), ON_HIT (+1 per hit taken), PASSIVE (spCost 0). Triggers: MANUAL (button), AUTO (fires at full SP), PASSIVE (you start it in `onDeploy`).
 - `duration > 0` timed skill; `duration === 0` instant (start+end same frame); `toggle: true` + `duration: 1e9` stays until DEACTIVATE.
 - Death / retreat do NOT call `onSkillEnd` → reset in `onDeploy` + `onRetreat`.
 
@@ -486,6 +490,7 @@ Override in your stage class (no engine edits):
 ---
 
 ## 15. Known Quirks / Gotchas (found while indexing)
+0. `hitsPerAttack` (Swordmaster = 2) only multiplies normal-attack damage; ON_ATTACK SP is still +1 per attack.
 1. `CombatEngine.computeDamage` argument order is `(rawAmount, target, damageType)`.
 2. Engines use **static shared state** (`CombatEngine.state`, `SkillEffectEngine.mapObjects/timers`) → only one stage can run at a time; `StageEngine` constructor resets them.
 3. `BaseEnemy` hooks (`onUpdate`) get no stage reference; enemies can't spawn minions / change DP without the Section 8 change.

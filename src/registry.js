@@ -23,6 +23,9 @@ const OPERATOR_FILES = [
   ['violet_mizutsune_orchid', 'VioletMizutsuneOrchid'],
   ['haruka', 'Haruka'],
   ['shu', 'Shu'],
+  ['chen', 'Chen'],
+  ['irene', 'Irene'],
+  ['myrtle', 'Myrtle'],
 ];
 
 const ENEMY_FILES = [
@@ -45,6 +48,15 @@ const ENEMY_FILES = [
   ['caster_leader', 'CasterLeader'],
   ['senior_caster', 'SeniorCaster'],
   ['senior_caster_leader', 'SeniorCasterLeader'],
+  ['dual_swordsman_leader', 'DualSwordsmanLeader'],
+  ['light_armored_soldier', 'LightArmoredSoldier'],
+  ['light_armored_soldier_leader', 'LightArmoredSoldierLeader'],
+  ['heavy_defender', 'HeavyDefender'],
+  ['heavy_defender_leader', 'HeavyDefenderLeader'],
+  ['heavy_defender_lieutenant', 'HeavyDefenderLieutenant'],
+  ['metal_crab', 'MetalCrab'],
+  ['lurker', 'Lurker'],
+  ['wraith', 'Wraith'],
 ];
 
 const STAGE_FILES = [

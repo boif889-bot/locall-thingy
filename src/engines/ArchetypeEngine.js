@@ -20,12 +20,15 @@ export const DEFAULT_TRAIT_FLAGS = {
   hitsAerial: false,
   prioritizeAerial: false,
   attackTargetCount: 1,
+  hitsPerAttack: 1, // Swordmaster = 2 (damage only; SP is still +1 per attack).
   splashRadius: 0,
   blocksOnlyDuringSkill: false,
   canAttackOnlyDuringSkill: false,
   cannotBlock: false,
   healsElemental: false,
   refundDPOnRetreat: 0.5,
+  refundBasis: 'CURRENT',       // 'CURRENT' = cost paid this deployment; 'BASE' = un-scaled cost
+  redeployCostScaling: true,    // false = never ramps up (summons / deployables)
   dpDrainInterval: 0,
   redeployTime: 70,
   unhealableByAllies: false
@@ -34,7 +37,8 @@ export const DEFAULT_TRAIT_FLAGS = {
 export const ARCHETYPES = {
   // === VANGUARD (5) ===
   PIONEER: { attackTargetCount: 1 },
-  CHARGER: { refundDPOnRetreat: 1.0 },
+  // Refunds BASE cost by default; CHG-X module sets refundBasis: 'CURRENT' (100% of current cost).
+  CHARGER: { refundDPOnRetreat: 1.0, refundBasis: 'BASE' },
   TACTICIAN: { deployTypeOverride: 'RANGED', hitsAerial: true },
   STANDARD_BEARER: { refundDPOnRetreat: 0.5 },
   AGENT: { hitsAerial: true, redeployTime: 35, refundDPOnRetreat: 0.8 },
@@ -48,7 +52,7 @@ export const ARCHETYPES = {
   BRAWLER: { attackTargetCount: 1 },
   MUSHA: { unhealableByAllies: true },
   SOLOBLADE: { unhealableByAllies: true },
-  SWORDMASTER: { attackTargetCount: 1 },
+  SWORDMASTER: { attackTargetCount: 1, hitsPerAttack: 2 },
   REAPER: { attackTargetCount: 'ALL_IN_RANGE', unhealableByAllies: true },
   LIBERATOR: { blocksOnlyDuringSkill: true, canAttackOnlyDuringSkill: true, attackTargetCount: 'ALL_IN_RANGE' },
   CRUSHER: { attackTargetCount: 'BLOCK_COUNT' },
@@ -106,12 +110,13 @@ export const ARCHETYPES = {
   RITUALIST: { damageType: 'ARTS', hitsAerial: true },
 
   // === SPECIALIST (10) ===
+  // EXE-X module should set moduleUpgrades: { refundDPOnRetreat: 0.8 }.
   EXECUTOR: { redeployTime: 18, refundDPOnRetreat: 0.5 },
   PUSH_STROKER: { deployTypeOverride: 'BOTH', attackTargetCount: 'BLOCK_COUNT' },
   HOOKMASTER: { deployTypeOverride: 'BOTH', hitsAerial: true, attackTargetCount: 1 },
   AMBUSHER: { deployTypeOverride: 'BOTH', cannotBlock: true, attackTargetCount: 'ALL_IN_RANGE' },
   GEEK: { deployTypeOverride: 'RANGED', hitsAerial: true, cannotBlock: true },
-  MERCHANT: { redeployTime: 25, refundDPOnRetreat: 1.0, dpDrainInterval: 3 },
+  MERCHANT: { redeployTime: 25, refundDPOnRetreat: 0, dpDrainInterval: 3 },
   TRAPMASTER: { deployTypeOverride: 'RANGED', hitsAerial: true, cannotBlock: true },
   DOLLKEEPER: { redeployTime: 35 },
   ALCHEMIST: { deployTypeOverride: 'RANGED', hitsAerial: true, cannotBlock: true },

@@ -81,26 +81,37 @@ export class SkillEffectEngine {
     }
   }
 
+  // Offensive recovery: +1 SP per attack (a double-hit Swordmaster still gets only 1).
   static onOperatorAttack(op) {
-    const skill = op.getEquippedSkillConfig();
-    if (!skill || op.skillActive) return;
-    if (skill.spType === 'ON_ATTACK' && op.sp < skill.spCost) {
-      op.sp = Math.min(skill.spCost, op.sp + 1);
-      if (skill.trigger === 'AUTO' && op.sp >= skill.spCost) {
-        this.activateOperatorSkill(op);
-      }
-    }
+    this.gainSp(op, 1, ['ON_ATTACK']);
   }
 
   static onOperatorHit(op) {
+    this.gainSp(op, 1, ['ON_HIT']);
+  }
+
+  // Shared SP gain. Also used by talents that hand SP to allies (e.g. Ch'en's Scolding),
+  // which is why the default accepts both recovery types.
+  // If the skill is already full (stored-charge skills), the amount is passed to the
+  // operator's optional `onSpOverflow(amount)` so it can bank it; any SP that overshoots
+  // the cap while filling is passed the same way.
+  static gainSp(op, amount, spTypes = ['ON_ATTACK', 'ON_HIT']) {
     const skill = op.getEquippedSkillConfig();
-    if (!skill || op.skillActive) return;
-    if (skill.spType === 'ON_HIT' && op.sp < skill.spCost) {
-      op.sp = Math.min(skill.spCost, op.sp + 1);
-      if (skill.trigger === 'AUTO' && op.sp >= skill.spCost) {
-        this.activateOperatorSkill(op);
-      }
+    if (!skill || op.skillActive || !spTypes.includes(skill.spType)) return false;
+
+    if (op.sp >= skill.spCost) {
+      if (typeof op.onSpOverflow === 'function') op.onSpOverflow(amount);
+      return false;
     }
+
+    const total = op.sp + amount;
+    op.sp = Math.min(skill.spCost, total);
+    if (op.sp >= skill.spCost) {
+      const overflow = total - skill.spCost;
+      if (overflow > 0 && typeof op.onSpOverflow === 'function') op.onSpOverflow(overflow);
+      if (skill.trigger === 'AUTO') this.activateOperatorSkill(op);
+    }
+    return true;
   }
 
   static activateOperatorSkill(op) {

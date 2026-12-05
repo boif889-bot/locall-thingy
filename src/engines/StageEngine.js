@@ -80,12 +80,25 @@ export class StageEngine {
     return this.stage.waves.length + (this.stage.preplaced?.length || 0);
   }
 
-  getEffectiveOperatorCost(op) {
+  // Base cost after Challenge Mode multipliers, before redeploy scaling.
+  getBaseEffectiveCost(op) {
     if (this.stage.mode !== 'CHALLENGE') return op.cost;
     const multMap = this.stage.challengeRestrictions?.dpCostMultiplier || {};
     const globalMult = multMap.GLOBAL ?? 1.0;
     const classMult = multMap[op.class] ?? 1.0;
     return Math.ceil(op.cost * globalMult * classMult);
+  }
+
+  // Redeploy scaling: 1st deploy x1, 1st redeploy x1.5, 2nd+ redeploy x2 (relative to
+  // base, not compounding), rounded up and capped at 99. Death counts as a deployment.
+  // Operators with `redeployCostScaling = false` (e.g. future summons) never scale.
+  getEffectiveOperatorCost(op) {
+    const base = this.getBaseEffectiveCost(op);
+    if (op.redeployCostScaling === false) return base;
+    const count = op.deployCount || 0;
+    const mult = count <= 0 ? 1 : (count === 1 ? 1.5 : 2);
+    if (mult === 1) return base;
+    return Math.max(base, Math.min(99, Math.ceil(base * mult)));
   }
 
   isClassBanned(className) {
@@ -120,6 +133,8 @@ export class StageEngine {
     op.y = y;
     op.direction = direction;
     op.deployedCost = cost;
+    op.deployedBaseCost = this.getBaseEffectiveCost(op);
+    op.deployCount = (op.deployCount || 0) + 1;
     op.deployOrder = ++this.deployCounter;
     op.isDeployed = true;
     op.isDead = false;
@@ -149,7 +164,12 @@ export class StageEngine {
     op.redeployRemaining = op.redeployTime;
 
     if (!wasDefeated) {
-      const refund = Math.floor((op.deployedCost || op.cost) * (op.refundDPOnRetreat ?? 0.5));
+      // refundBasis 'BASE' (Charger without CHG-X) refunds from the un-scaled cost;
+      // default 'CURRENT' refunds from the cost actually paid on this deployment.
+      const basis = op.refundBasis === 'BASE'
+        ? (op.deployedBaseCost || op.cost)
+        : (op.deployedCost || op.cost);
+      const refund = Math.floor(basis * (op.refundDPOnRetreat ?? 0.5));
       this.dp = Math.min(99, this.dp + refund);
     }
     op.onRetreat();

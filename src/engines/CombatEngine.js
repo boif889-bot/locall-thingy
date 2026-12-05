@@ -39,8 +39,15 @@ export class CombatEngine {
     return dmg * this.getFragileMultiplier(target);
   }
 
-  static dealDamage(attacker, target, atkMultiplier = 1.0, damageType = 'PHYSICAL') {
+  static isEnemyRevealed(enemy) {
+    if (!enemy) return false;
+    if (!enemy.isStealth) return true;
+    return Boolean(enemy.blockedBy) || SkillEffectEngine.hasStatus(enemy, 'LEVITATE');
+  }
+
+static dealDamage(attacker, target, atkMultiplier = 1.0, damageType = 'PHYSICAL') {
     if (!target || target.isDead || target.isInvulnerable) return 0;
+    if (!this.isEnemyRevealed(target)) return 0;
     const raw = (attacker ? attacker.atk : 0) * atkMultiplier;
     const finalDamage = this.computeDamage(raw, target, damageType);
 
@@ -59,6 +66,7 @@ export class CombatEngine {
 
   static dealFlatDamage(target, amount, damageType = 'TRUE') {
     if (!target || target.isDead || target.isInvulnerable) return 0;
+    if (!this.isEnemyRevealed(target)) return 0;
     const finalDamage = this.computeDamage(amount, target, damageType);
     target.takeDamage(finalDamage, null, damageType);
     return finalDamage;
@@ -104,11 +112,11 @@ export class CombatEngine {
     return tiles.some(t => Math.round(tx) === t.x && Math.round(ty) === t.y);
   }
 
-  static canOperatorTargetEnemy(op, enemy) {
+static canOperatorTargetEnemy(op, enemy) {
     if (!enemy || enemy.isDead) return false;
     if (enemy.isAerial && !op.hitsAerial) return false;
     // Levitated enemies are lifted out of their block, so they count as revealed
-    if (enemy.isStealth && !enemy.blockedBy && !SkillEffectEngine.hasStatus(enemy, 'LEVITATE')) return false;
+    if (!this.isEnemyRevealed(enemy)) return false;
     return op.blockedEnemies.includes(enemy) || this.isTileInOperatorRange(op, enemy.x, enemy.y);
   }
 
@@ -137,10 +145,11 @@ export class CombatEngine {
     return this.getEnemiesInRange(op, 1)[0] || null;
   }
 
-  static getEnemiesInRadius(x, y, radius, includeAerial = true) {
+static getEnemiesInRadius(x, y, radius, includeAerial = true, includeStealth = false) {
     return this.state.enemies.filter(e => {
       if (e.isDead) return false;
       if (!includeAerial && e.isAerial) return false;
+      if (!includeStealth && !this.isEnemyRevealed(e)) return false;
       return this.distance(x, y, e.x, e.y) <= radius;
     });
   }

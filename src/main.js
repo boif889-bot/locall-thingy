@@ -48,6 +48,7 @@ const enemySummonBarEl = document.getElementById('enemy-summon-bar');
 const operatorBarEl = document.getElementById('operator-bar');
 const dirSelectorEl = document.getElementById('direction-selector');
 const inspectorEl = document.getElementById('operator-inspector');
+const stageDimEl = document.getElementById('stage-dim');
 
 function initStage(mode = currentMode) {
   if (!selection) return;
@@ -90,6 +91,19 @@ function updateSpeedButtons() {
   document.getElementById('btn-speed-2x').classList.toggle('active', !isPaused && baseSpeed === 2);
 }
 
+// Single entry point for pausing / unpausing. While paused the player may look
+// around (select operators, read the inspector) but cannot deploy, activate
+// skills, deactivate skills or retreat. Any half-finished deployment is dropped.
+function setPaused(value) {
+  isPaused = value;
+  if (isPaused && (deployCandidate || pendingPlacement)) {
+    cancelPlacement();
+  }
+  updateSpeedButtons();
+  renderOperatorBar();
+  updateInspector();
+}
+
 function updateChallengeBanner() {
   const cr = stageEngine.stage.challengeRestrictions;
   if (currentMode === 'CHALLENGE' && cr) {
@@ -123,6 +137,7 @@ function resizeCanvas() {
   canvas.width = cols * tileSize;
   canvas.height = rows * tileSize;
   positionDirectionSelector();
+  positionInspector();
 }
 
 function renderEnemySummonBar() {
@@ -222,6 +237,7 @@ function buildOperatorBar() {
   for (const op of roster) {
     const card = document.createElement('div');
     card.className = 'op-card';
+    card.dataset.class = op.class;
     card.innerHTML = `
       <div class="op-card-top">
         <span class="op-card-name">${op.name}</span>
@@ -230,10 +246,10 @@ function buildOperatorBar() {
       <div class="op-card-meta">${op.class} · ${op.archetype}</div>
       <div class="op-skill-locked">
         <span>${op.equippedSkill} · ${op.getEquippedSkillConfig()?.trigger ?? 'NONE'}</span>
-        <span class="op-skill-lock-tag">${op.getEquippedModuleConfig()?.name ?? op.equippedModule ?? 'NO MOD'}</span>
       </div>
       <div class="op-overlay-tag hidden"></div>
     `;
+    card.title = `${op.name} (${op.class} · ${op.archetype})`;
 
     // Decide at click time from live state, not from a stale render
     card.addEventListener('click', () => {
@@ -247,6 +263,25 @@ function buildOperatorBar() {
       overlayEl: card.querySelector('.op-overlay-tag')
     });
   }
+  layoutOperatorBar();
+}
+
+// Reserve enough height for the FULL roster so the arena (and tile size) stays
+// put while operators are deployed / retreated. Deployed cards are hidden, and
+// the remaining cards grow into the freed space.
+function layoutOperatorBar() {
+  const total = roster.length;
+  if (!total) return;
+  const cs = getComputedStyle(operatorBarEl);
+  const minW = parseFloat(cs.getPropertyValue('--op-card-min')) || 124;
+  const gap = parseFloat(cs.getPropertyValue('--op-gap')) || 6;
+  const width = operatorBarEl.clientWidth;
+  if (!width) return;
+  const perRow = Math.max(1, Math.floor((width + gap) / (minW + gap)));
+  const rows = Math.max(1, Math.ceil(total / perRow));
+  if (operatorBarEl.style.getPropertyValue('--op-rows') !== String(rows)) {
+    operatorBarEl.style.setProperty('--op-rows', rows);
+  }
 }
 
 function getOperatorCardState(op) {
@@ -257,11 +292,12 @@ function getOperatorCardState(op) {
   const canAfford = stageEngine.dp >= effCost;
   return {
     effCost, isBanned, onCooldown, isDeployed,
-    disabled: isBanned || onCooldown || isDeployed || !canAfford
+    disabled: isPaused || isBanned || onCooldown || isDeployed || !canAfford
   };
 }
 
 function selectOperatorCard(op) {
+  if (isPaused) return;
   selectedOperator = null;
   hideInspector();
   if (deployCandidate === op) {
@@ -284,16 +320,23 @@ function renderOperatorBar() {
     const { el, costEl, overlayEl } = opCardCache.get(op);
     const s = getOperatorCardState(op);
 
+    // Deployed operators are removed from the bar until they retreat or die
+    el.classList.toggle('is-deployed', s.isDeployed);
+    if (s.isDeployed) continue;
+
     el.classList.toggle('disabled', s.disabled);
     el.classList.toggle('selected', deployCandidate === op);
 
     const costText = String(s.effCost);
     if (costEl.textContent !== costText) costEl.textContent = costText;
+    // Tint the cost when redeploy scaling has raised it above the base price.
+    const raised = s.effCost > stageEngine.getBaseEffectiveCost(op);
+    const costColor = raised ? '#fca5a5' : '';
+    if (costEl.style.color !== costColor) costEl.style.color = costColor;
 
     let tag = '';
     let color = '';
     if (s.isBanned) tag = 'BANNED';
-    else if (s.isDeployed) { tag = 'DEPLOYED'; color = '#86efac'; }
     else if (s.onCooldown) tag = `${op.redeployRemaining.toFixed(1)}s`;
 
     overlayEl.classList.toggle('hidden', tag === '');
@@ -337,7 +380,7 @@ function cancelPlacement() {
 }
 
 function confirmPlacement() {
-  if (!pendingPlacement) return;
+  if (isPaused || !pendingPlacement) return;
   const { op, x, y, direction } = pendingPlacement;
   if (stageEngine.deployOperator(op, x, y, direction)) {
     deployCandidate = null;
@@ -349,6 +392,42 @@ function confirmPlacement() {
 
 function hideInspector() {
   inspectorEl.classList.add('hidden');
+  stageDimEl.classList.remove('active');
+}
+
+// Floats the inspector beside the selected operator (right side, flips to the
+// left near the edge) and keeps it inside the arena.
+function positionInspector() {
+  if (!selectedOperator || !selectedOperator.isDeployed) return;
+  if (inspectorEl.classList.contains('hidden')) return;
+  const rect = canvas.getBoundingClientRect();
+  const arenaRect = arenaContainer.getBoundingClientRect();
+  const w = inspectorEl.offsetWidth;
+  const h = inspectorEl.offsetHeight;
+  const gap = 8;
+  const margin = 8;
+
+  const tileLeft = rect.left - arenaRect.left + selectedOperator.x * tileSize;
+  const tileRight = tileLeft + tileSize;
+  const tileMidY = rect.top - arenaRect.top + (selectedOperator.y + 0.5) * tileSize;
+
+  let left = tileRight + gap;
+  if (left + w > arenaRect.width - margin) left = tileLeft - gap - w;
+  left = Math.max(margin, left);
+
+  let top = tileMidY - h / 2;
+  top = Math.max(margin, Math.min(top, arenaRect.height - h - margin));
+
+  inspectorEl.style.left = `${left}px`;
+  inspectorEl.style.top = `${top}px`;
+}
+
+function setIconButton(btn, symbol, title, disabled) {
+  if (btn.textContent !== symbol) btn.textContent = symbol;
+  const fullTitle = isPaused ? `${title} (unavailable while paused)` : title;
+  btn.title = fullTitle;
+  btn.setAttribute('aria-label', fullTitle);
+  btn.disabled = disabled || isPaused;
 }
 
 function updateInspector() {
@@ -357,6 +436,7 @@ function updateInspector() {
     return;
   }
   inspectorEl.classList.remove('hidden');
+  stageDimEl.classList.add('active');
   const op = selectedOperator;
   const sk = op.getEquippedSkillConfig();
 
@@ -368,26 +448,29 @@ function updateInspector() {
   document.getElementById('insp-block').textContent = `${op.blockedEnemies.length}/${op.getEffectiveBlock()}`;
 
   const skillBtn = document.getElementById('btn-activate-skill');
+  const retreatBtn = document.getElementById('btn-retreat-op');
   if (sk) {
     document.getElementById('insp-skill-label').textContent = `${op.equippedSkill} (M${sk.mastery}) · ${sk.trigger}`;
     if (op.skillActive && sk.toggle) {
       document.getElementById('insp-sp-text').textContent = 'ACTIVE (toggled)';
       document.getElementById('insp-sp-fill').style.width = '100%';
-      skillBtn.disabled = false;
-      skillBtn.textContent = 'DEACTIVATE';
+      setIconButton(skillBtn, '⏹', 'Deactivate skill', false);
     } else if (op.skillActive) {
       document.getElementById('insp-sp-text').textContent = `ACTIVE (${op.skillTimer.toFixed(1)}s)`;
       document.getElementById('insp-sp-fill').style.width = `${(op.skillTimer / (sk.duration || 1)) * 100}%`;
-      skillBtn.disabled = true;
-      skillBtn.textContent = 'SKILL ACTIVE';
+      setIconButton(skillBtn, '◉', 'Skill active', true);
     } else {
       document.getElementById('insp-sp-text').textContent = `${Math.floor(op.sp)} / ${sk.spCost} SP`;
       document.getElementById('insp-sp-fill').style.width = `${Math.min(100, (op.sp / sk.spCost) * 100)}%`;
       const ready = sk.trigger === 'MANUAL' && op.sp >= sk.spCost;
-      skillBtn.disabled = !ready;
-      skillBtn.textContent = sk.trigger === 'AUTO' ? 'AUTO TRIGGER' : ready ? 'ACTIVATE SKILL' : 'CHARGING';
+      if (sk.trigger === 'AUTO') setIconButton(skillBtn, '↻', 'Auto trigger', true);
+      else if (ready) setIconButton(skillBtn, '⚡', 'Activate skill', false);
+      else setIconButton(skillBtn, '⏳', 'Charging', true);
     }
   }
+  setIconButton(retreatBtn, '↩', 'Retreat', false);
+
+  positionInspector();
 }
 
 // Canvas Input Handling
@@ -398,7 +481,7 @@ function getTileFromPointer(e) {
   return { tx, ty };
 }
 
-canvas.addEventListener('mousedown', (e) => {
+canvas.addEventListener('pointerdown', (e) => {
   if (e.button === 2) {
     cancelPlacement();
     selectedOperator = null;
@@ -409,6 +492,7 @@ canvas.addEventListener('mousedown', (e) => {
   const { tx, ty } = getTileFromPointer(e);
 
   if (deployCandidate) {
+    if (isPaused) return;
     if (stageEngine.canDeployOperatorAt(deployCandidate, tx, ty)) {
       deployCandidate.x = tx;
       deployCandidate.y = ty;
@@ -427,7 +511,7 @@ canvas.addEventListener('mousedown', (e) => {
   else hideInspector();
 });
 
-window.addEventListener('mousemove', (e) => {
+window.addEventListener('pointermove', (e) => {
   if (!dragStart || !pendingPlacement) return;
   const dx = e.clientX - dragStart.x;
   const dy = e.clientY - dragStart.y;
@@ -441,7 +525,7 @@ window.addEventListener('mousemove', (e) => {
   }
 });
 
-window.addEventListener('mouseup', (e) => {
+window.addEventListener('pointerup', (e) => {
   if (!dragStart || !pendingPlacement) return;
   const dist = Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y);
   dragStart = null;
@@ -472,6 +556,7 @@ document.getElementById('btn-close-inspector').addEventListener('click', () => {
 });
 
 document.getElementById('btn-activate-skill').addEventListener('click', () => {
+  if (isPaused) return;
   if (selectedOperator) {
     const sk = selectedOperator.getEquippedSkillConfig();
     if (sk?.toggle && selectedOperator.skillActive) {
@@ -484,6 +569,7 @@ document.getElementById('btn-activate-skill').addEventListener('click', () => {
 });
 
 document.getElementById('btn-retreat-op').addEventListener('click', () => {
+  if (isPaused) return;
   if (selectedOperator) {
     stageEngine.retreatOperator(selectedOperator, false);
     selectedOperator = null;
@@ -532,20 +618,17 @@ document.getElementById('btn-randomize').addEventListener('click', (e) => {
 });
 
 document.getElementById('btn-pause').addEventListener('click', () => {
-  isPaused = !isPaused;
-  updateSpeedButtons();
+  setPaused(!isPaused);
 });
 
 document.getElementById('btn-speed-1x').addEventListener('click', () => {
-  isPaused = false;
   baseSpeed = 1;
-  updateSpeedButtons();
+  setPaused(false);
 });
 
 document.getElementById('btn-speed-2x').addEventListener('click', () => {
-  isPaused = false;
   baseSpeed = 2;
-  updateSpeedButtons();
+  setPaused(false);
 });
 
 // Keyboard shortcuts for directional placement & pause
@@ -553,8 +636,7 @@ window.addEventListener('keydown', (e) => {
   if (inMenu) return;
   if (e.code === 'Space' && !pendingPlacement) {
     e.preventDefault();
-    isPaused = !isPaused;
-    updateSpeedButtons();
+    setPaused(!isPaused);
     return;
   }
   if (!pendingPlacement) return;
@@ -568,7 +650,14 @@ window.addEventListener('keydown', (e) => {
   updateDirectionButtons();
 });
 
-window.addEventListener('resize', resizeCanvas);
+window.addEventListener('resize', () => { layoutOperatorBar(); resizeCanvas(); });
+// The arena's height changes whenever the bottom bar / top HUD wraps differently
+// (rotation, window resize, roster change), so watch the elements directly.
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => { layoutOperatorBar(); resizeCanvas(); }).observe(arenaContainer);
+  new ResizeObserver(() => layoutOperatorBar()).observe(operatorBarEl);
+}
+window.addEventListener('orientationchange', () => setTimeout(() => { layoutOperatorBar(); resizeCanvas(); }, 150));
 
 // Main Loop
 let lastTime = performance.now();

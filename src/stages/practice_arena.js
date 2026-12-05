@@ -64,6 +64,15 @@ export class PracticeArenaStage extends BaseStage {
         { id: 'senior_caster', defaultLevel: 0 },
         { id: 'senior_caster_leader', defaultLevel: 0 },
         { id: 'acid_slug_a', defaultLevel: 0 },
+        { id: 'dual_swordsman_leader', defaultLevel: 0 },
+        { id: 'light_armored_soldier', defaultLevel: 0 },
+        { id: 'light_armored_soldier_leader', defaultLevel: 0 },
+        { id: 'heavy_defender', defaultLevel: 0 },
+        { id: 'heavy_defender_leader', defaultLevel: 0 },
+        { id: 'heavy_defender_lieutenant', defaultLevel: 0 },
+        { id: 'metal_crab', defaultLevel: 0 },
+        { id: 'lurker', defaultLevel: 0 },
+        { id: 'wraith', defaultLevel: 0 },
       ].filter(e => StageEngine.enemyRegistry.has(e.id))
     });
   }

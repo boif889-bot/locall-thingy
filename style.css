@@ -21,6 +21,7 @@ body {
   color: var(--text);
   font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -28,6 +29,7 @@ body {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
 }
 
 .hidden {
@@ -174,6 +176,7 @@ body {
 /* Arena */
 #arena-container {
   flex: 1;
+  min-height: 0;
   position: relative;
   display: flex;
   align-items: center;
@@ -185,6 +188,7 @@ body {
 #game-canvas {
   display: block;
   cursor: crosshair;
+  touch-action: none;
 }
 
 #cm-restrictions {
@@ -249,19 +253,34 @@ body {
   border-color: var(--danger) !important;
 }
 
-/* Operator Inspector */
+/* Dim layer shown while a deployed operator is selected */
+#stage-dim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+
+#stage-dim.active {
+  opacity: 1;
+}
+
+/* Operator Inspector (floats beside the selected operator, ~55% transparent) */
 #operator-inspector {
   position: absolute;
-  right: 14px;
-  bottom: 14px;
-  width: 250px;
-  background: rgba(23, 29, 39, 0.95);
+  left: 0;
+  top: 0;
+  width: 220px;
+  background: rgba(23, 29, 39, 0.45);
   border: 1px solid var(--accent);
   border-radius: 6px;
   padding: 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
 .inspector-header {
@@ -289,7 +308,7 @@ body {
   grid-template-columns: 1fr 1fr;
   gap: 4px;
   font-size: 11px;
-  background: #10151e;
+  background: rgba(16, 21, 30, 0.5);
   padding: 6px;
   border-radius: 4px;
 }
@@ -323,19 +342,29 @@ body {
   flex: 1;
 }
 
+.inspector-actions .icon-action {
+  font-size: 18px;
+  line-height: 1;
+  padding: 7px 10px;
+  text-shadow: none;
+}
+
 /* Bottom HUD */
 #bottom-hud {
-  height: 112px;
   background: var(--panel);
   border-top: 1px solid var(--panel-border);
   display: flex;
   align-items: stretch;
-  padding: 8px 14px;
-  gap: 12px;
+  padding: 8px 12px;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+  gap: 10px;
+  flex-shrink: 0;
+  max-height: 42vh;
 }
 
 #dp-panel {
-  width: 126px;
+  width: 112px;
+  flex-shrink: 0;
   background: #10151e;
   border: 1px solid var(--panel-border);
   border-radius: 6px;
@@ -343,6 +372,7 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  gap: 6px;
 }
 
 .dp-top {
@@ -360,6 +390,7 @@ body {
 #dp-value {
   font-size: 26px;
   font-weight: 800;
+  line-height: 1;
   color: #fde047;
 }
 
@@ -382,66 +413,117 @@ body {
   font-weight: 700;
 }
 
+/* Operator bar: wrapping flex grid. Cards never scroll sideways; they wrap onto
+   extra rows. JS reserves the height for a full roster (--op-rows) so the arena
+   does not resize while operators come and go. Deployed cards are hidden and the
+   remaining cards grow to fill the freed space. */
 #operator-bar {
+  --op-card-min: 124px;
+  --op-card-h: 62px;
+  --op-gap: 6px;
+  --op-rows: 1;
   flex: 1;
+  min-width: 0;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: var(--op-gap);
+  min-height: calc(var(--op-rows) * var(--op-card-h) + (var(--op-rows) - 1) * var(--op-gap));
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  touch-action: pan-y;
 }
 
 .op-card {
-  width: 146px;
-  height: 92px;
+  --class-color: #64748b;
+  flex: 1 1 var(--op-card-min);
+  min-width: var(--op-card-min);
+  max-width: 190px;
+  height: var(--op-card-h);
   background: #1b2331;
-  border: 2px solid var(--panel-border);
+  border: 1.5px solid var(--panel-border);
+  border-left: 4px solid var(--class-color);
   border-radius: 6px;
-  padding: 6px 8px;
+  padding: 5px 8px 5px 7px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  gap: 2px;
   cursor: pointer;
   position: relative;
-  flex-shrink: 0;
+  overflow: hidden;
+  transition: border-color 0.12s, transform 0.08s;
+  touch-action: manipulation;
 }
+
+.op-card[data-class="VANGUARD"]  { --class-color: #f59e0b; }
+.op-card[data-class="GUARD"]     { --class-color: #ef4444; }
+.op-card[data-class="DEFENDER"]  { --class-color: #3b82f6; }
+.op-card[data-class="SNIPER"]    { --class-color: #22c55e; }
+.op-card[data-class="CASTER"]    { --class-color: #a855f7; }
+.op-card[data-class="MEDIC"]     { --class-color: #2dd4bf; }
+.op-card[data-class="SUPPORTER"] { --class-color: #ec4899; }
+.op-card[data-class="SPECIALIST"]{ --class-color: #fb923c; }
 
 .op-card:hover:not(.disabled) {
   border-color: var(--accent);
+  border-left-color: var(--class-color);
+}
+
+.op-card:active:not(.disabled) {
+  transform: scale(0.97);
 }
 
 .op-card.selected {
   border-color: #fde047;
+  border-left-color: var(--class-color);
   box-shadow: 0 0 10px rgba(253, 224, 71, 0.25);
 }
 
 .op-card.disabled {
-  opacity: 0.45;
+  opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* Deployed operators leave the bar entirely */
+.op-card.is-deployed {
+  display: none;
 }
 
 .op-card-top {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 6px;
 }
 
 .op-card-name {
   font-size: 12px;
   font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .op-card-cost {
+  flex-shrink: 0;
   font-size: 12px;
   font-weight: 800;
+  line-height: 1.3;
   color: #fde047;
   background: #0f131a;
-  padding: 1px 5px;
+  padding: 0 6px;
   border-radius: 3px;
 }
 
 .op-card-meta {
   font-size: 10px;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .op-skill-selector {
@@ -478,7 +560,6 @@ body {
   font-weight: 800;
   letter-spacing: 0.05em;
   color: #fca5a5;
-  border-radius: 4px;
 }
 
 /* In-stage locked skill tag (replaces the old skill-switch chips) */
@@ -488,17 +569,62 @@ body {
   align-items: center;
   font-size: 10px;
   font-weight: 700;
+  line-height: 1.3;
   color: var(--accent);
   background: #10151e;
   border: 1px solid var(--panel-border);
   border-radius: 3px;
-  padding: 2px 6px;
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
-.op-skill-lock-tag {
-  color: var(--muted);
-  font-size: 9px;
-  letter-spacing: 0.06em;
+/* ---------- Responsive: tablets / narrow windows ---------- */
+@media (max-width: 1000px) {
+  #top-hud {
+    height: auto;
+    min-height: 54px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    row-gap: 6px;
+  }
+  .hud-left, .hud-right { flex-wrap: wrap; }
+  .hud-center { order: 3; flex-basis: 100%; max-width: none; }
+  .hud-center:empty { display: none; }
+  .btn { padding: 8px 12px; } /* bigger touch targets */
+}
+
+@media (max-width: 700px) {
+  #bottom-hud {
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 8px;
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+    max-height: 46vh;
+  }
+  /* DP panel turns into a slim horizontal strip above the cards */
+  #dp-panel {
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    padding: 5px 10px;
+    gap: 10px;
+  }
+  .dp-top { gap: 8px; align-items: center; }
+  #dp-value { font-size: 20px; }
+  .dp-bar-track { flex: 1; }
+  #operator-bar { --op-card-min: 104px; --op-card-h: 54px; }
+  .op-card { padding: 4px 6px 4px 6px; }
+  .op-card-meta { display: none; }
+  #operator-inspector { width: 190px; }
+  #cm-restrictions { font-size: 10px; max-width: calc(100% - 24px); }
+}
+
+@media (max-height: 520px) {
+  /* landscape phones: keep the arena as large as possible */
+  #bottom-hud { max-height: 38vh; }
+  #operator-bar { --op-card-h: 48px; }
+  .op-card-meta { display: none; }
 }
 
 /* ---------- Menu Screen ---------- */
