@@ -90,7 +90,8 @@ export class Chen extends BaseOperator {
         S2: {
           name: 'Chi Xiao - Unsheath',
           spType: 'ON_ATTACK', spCost: 23, initSp: 15, duration: 0, trigger: 'MANUAL', mastery: 1,
-          atkMult: 4.4, maxTargets: 6
+          atkMult: 4.4, maxTargets: 6,
+          range: UNSHEATH_RANGE // used by the skill range preview
         },
         // 10 slashes of 280% ATK on the closest enemy, last one stuns 3 s. Invulnerable,
         // does not block and is immune to Stun/Freeze while slashing. Manual.
@@ -98,7 +99,8 @@ export class Chen extends BaseOperator {
           name: 'Chi Xiao - Shadowless',
           spType: 'ON_ATTACK', spCost: 34, initSp: 13, duration: SHADOWLESS_DURATION,
           trigger: 'MANUAL', mastery: 1,
-          atkMult: 2.8, slashes: 10, stun: 3
+          atkMult: 2.8, slashes: 10, stun: 3,
+          range: SHADOWLESS_RANGE // used by the skill range preview
         }
       }
     });

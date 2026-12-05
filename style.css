@@ -1096,3 +1096,55 @@ body {
 .g-C { color: #cbd5e1; }
 .g-D { color: #fb923c; }
 .g-E { color: #f87171; }
+
+
+/* Deployment limit pill */
+.stat-pill.deploy .value { color: #fbbf24; }
+.stat-pill.deploy.full .value { color: var(--danger); }
+
+/* Skill range preview tab (sticks out of the inspector's side) */
+.range-tab {
+  position: absolute;
+  top: 8px;
+  right: -46px;
+  width: 46px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: rgba(23, 29, 39, 0.85);
+  border: 1px solid var(--accent);
+  border-left: none;
+  border-radius: 0 12px 12px 0;
+  cursor: pointer;
+  text-shadow: none;
+  transition: background 0.12s, opacity 0.12s;
+}
+#operator-inspector.tab-left .range-tab {
+  right: auto;
+  left: -46px;
+  border-left: 1px solid var(--accent);
+  border-right: none;
+  border-radius: 12px 0 0 12px;
+}
+.range-tab .range-icon {
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--accent);
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.range-tab .range-icon::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  background: var(--accent);
+  border-radius: 1px;
+}
+.range-tab.active { background: var(--accent); }
+.range-tab.active .range-icon { border-color: #e0f2fe; }
+.range-tab.active .range-icon::after { background: #e0f2fe; }
+.range-tab:disabled { opacity: 0.35; cursor: not-allowed; }

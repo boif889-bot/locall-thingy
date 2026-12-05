@@ -72,9 +72,19 @@ static dealDamage(attacker, target, atkMultiplier = 1.0, damageType = 'PHYSICAL'
     return finalDamage;
   }
 
+  // Optional healer hooks:
+  //  - canHealUnhealable(target): bypass `unhealableByAllies` (Kal'tsit -> Mon3tr)
+  //  - getHealMultiplier(target): extra heal scaling (module heal bonuses)
+  static canHealTarget(healer, target) {
+    if (!target || target.isDead) return false;
+    if (!target.unhealableByAllies) return true;
+    return Boolean(healer?.canHealUnhealable?.(target));
+  }
+
   static heal(healer, target, atkMultiplier = 1.0) {
-    if (!target || target.isDead || target.unhealableByAllies) return 0;
-    const amount = (healer ? healer.atk : 0) * atkMultiplier;
+    if (!this.canHealTarget(healer, target)) return 0;
+    const bonus = healer?.getHealMultiplier?.(target) ?? 1;
+    const amount = (healer ? healer.atk : 0) * atkMultiplier * bonus;
     const healed = Math.min(target.maxHp - target.hp, amount);
     target.hp += healed;
     if (healer && target) {
@@ -175,12 +185,13 @@ static getEnemiesInRadius(x, y, radius, includeAerial = true, includeStealth = f
 
   static getHealTargetsInRange(op, maxCount = 1) {
     const candidates = this.state.operators.filter(ally =>
-      !ally.isDead &&
-      !ally.unhealableByAllies &&
+      this.canHealTarget(op, ally) &&
       ally.hp < ally.maxHp &&
       this.isTileInOperatorRange(op, ally.x, ally.y)
     );
-    candidates.sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp));
+    // Optional healer hook getHealPriority(ally): lower = first (Kal'tsit: self > Mon3tr > rest)
+    const prio = ally => op.getHealPriority?.(ally) ?? 0;
+    candidates.sort((a, b) => (prio(a) - prio(b)) || ((a.hp / a.maxHp) - (b.hp / b.maxHp)));
     return candidates.slice(0, maxCount);
   }
 

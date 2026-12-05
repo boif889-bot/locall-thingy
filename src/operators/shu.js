@@ -167,7 +167,8 @@ export class Shu extends BaseOperator {
         S1: {
           name: 'Verdant Wisdom',
           spType: 'PER_SECOND', spCost: 4, initSp: 0, duration: 0, trigger: 'AUTO', mastery: 1,
-          maxCharges: 2, healMult: 1.6
+          maxCharges: 2, healMult: 1.6,
+          range: S1_RANGE // heal reach; used by the skill range preview
         },
         // Manual 25s: stops attacking, heals 2 allies (ATK +100%), Block +1,
         // talent 1 effects x1.4, attack interval +1.3s.
@@ -175,7 +176,8 @@ export class Shu extends BaseOperator {
           name: 'Bountiful Harvest',
           spType: 'PER_SECOND', spCost: 30, initSp: 20, duration: 25, trigger: 'MANUAL', mastery: 1,
           atkBonus: 1.0, blockBonus: 1, talentMult: 1.4, intervalBonus: 1.3,
-          healTargets: 2, healMult: 1.0
+          healTargets: 2, healMult: 1.0,
+          range: S2_RANGE // heal reach; used by the skill range preview
         },
         // Manual 30s: ATK +38%, attacks also heal an ally (100% ATK); while a ground enemy
         // stands on seeds, Operators in range get +20% ATK / +20 ASPD; enemies that cross a
@@ -183,7 +185,8 @@ export class Shu extends BaseOperator {
         S3: {
           name: 'Samsara',
           spType: 'PER_SECOND', spCost: 47, initSp: 30, duration: 30, trigger: 'MANUAL', mastery: 1,
-          atkBonus: 0.38, healMult: 1.0, allyAtk: 0.20, allyAspd: 20, teleportDistance: 3
+          atkBonus: 0.38, healMult: 1.0, allyAtk: 0.20, allyAspd: 20, teleportDistance: 3,
+          range: S3_RANGE // heal / buff reach; used by the skill range preview
         }
       }
     });

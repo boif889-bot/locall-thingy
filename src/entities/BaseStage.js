@@ -19,6 +19,17 @@ export class BaseStage {
     this.challengeRestrictions = config.challengeRestrictions || {};
     this.waves = config.waves || [];
     this.summonableEnemies = config.summonableEnemies || [];
+    // Max friendly units on the field at once. null = unlimited (older stages).
+    // Challenge Mode can lower it via challengeRestrictions.deploymentLimit.
+    this.deploymentLimit = config.deploymentLimit ?? null;
+  }
+
+  // Limit that applies in the current mode (null = unlimited).
+  getDeploymentLimit() {
+    const base = this.deploymentLimit;
+    const cm = this.mode === 'CHALLENGE' ? this.challengeRestrictions?.deploymentLimit : null;
+    if (cm == null) return base;
+    return base == null ? cm : Math.min(base, cm);
   }
 
   getTile(x, y) {

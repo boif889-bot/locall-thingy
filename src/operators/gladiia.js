@@ -78,7 +78,8 @@ export class Gladiia extends BaseOperator {
         // Manual: range expands, hits 2 enemies (blocked first), pulls them.
         S2: {
           spType: 'PER_SECOND', spCost: 28, initSp: 20, duration: 20, trigger: 'MANUAL', mastery: 1,
-          atkMult: 1.6, force: FORCE.MODERATE
+          atkMult: 1.6, force: FORCE.MODERATE,
+          range: S2_RANGE // read by the skill range preview and by onSkillStart
         },
         // Manual: bind a far target, tornado slows/damages/pulls, final pull to Gladiia.
         S3: {
@@ -177,7 +178,7 @@ export class Gladiia extends BaseOperator {
     if (this.equippedSkill === 'S1') {
       this.s1Charges = Math.min(this.skills.S1.maxCharges, this.s1Charges + 1);
     } else if (this.equippedSkill === 'S2') {
-      this.range = S2_RANGE;
+      this.range = this.skills.S2.range;
       this.attackInterval = this.baseAttackInterval + S2_INTERVAL_BONUS;
     } else if (this.equippedSkill === 'S3') {
       this.castTornado();

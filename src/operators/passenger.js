@@ -175,7 +175,8 @@ export class Passenger extends BaseOperator {
         S2: {
           name: 'Focus Command',
           spType: 'PER_SECOND', spCost: 43, initSp: 17, duration: 32, trigger: 'MANUAL', mastery: 1,
-          atkBonus: 0.25, intervalCut: 0.4, jumps: 5
+          atkBonus: 0.25, intervalCut: 0.4, jumps: 5,
+          range: FOCUS_RANGE // used by the skill range preview
         },
         S3: {
           name: 'Glorious Shards',

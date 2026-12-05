@@ -24,6 +24,7 @@ let tileSize = 84;
 let dragStart = null;
 let summonLevel = 0;
 let summonRoute = null;
+let showSkillRange = true;       // inspector tab: preview the equipped skill's range
 
 // DOM Elements
 const canvas = document.getElementById('game-canvas');
@@ -49,6 +50,9 @@ const operatorBarEl = document.getElementById('operator-bar');
 const dirSelectorEl = document.getElementById('direction-selector');
 const inspectorEl = document.getElementById('operator-inspector');
 const stageDimEl = document.getElementById('stage-dim');
+const deployPillEl = document.getElementById('deploy-pill');
+const deployCounterEl = document.getElementById('deploy-counter');
+const rangeTabEl = document.getElementById('btn-range-preview');
 
 function initStage(mode = currentMode) {
   if (!selection) return;
@@ -113,6 +117,10 @@ function updateChallengeBanner() {
     if (cr.bossStatMultiplier) parts.push('Boss Enhanced');
     if (cr.enemyStatMultiplier) parts.push('Enemies Enhanced');
     if (cr.sealedTiles?.length) parts.push(`Sealed: ${cr.sealedTiles.length}`);
+    const baseLimit = stageEngine.stage.deploymentLimit;
+    if (cr.deploymentLimit != null && (baseLimit == null || cr.deploymentLimit < baseLimit)) {
+      parts.push(`Deploy Limit ${cr.deploymentLimit}`);
+    }
     if (cr.dpCostMultiplier?.GLOBAL > 1) parts.push(`DP Cost ×${cr.dpCostMultiplier.GLOBAL}`);
     cmBannerEl.textContent = `CHALLENGE MODE: ${parts.join(' · ')}`;
     cmBannerEl.classList.remove('hidden');
@@ -231,25 +239,39 @@ function renderEnemySummonBar() {
 // mousedown and mouseup, which swallowed fast clicks.
 let opCardCache = new Map(); // op -> { el, costEl, overlayEl }
 
+// Every unit that gets a card: each squad operator followed by its summons (op.getSummons()).
+// Summon cards are only shown while their owner is deployed.
+function getBarUnits() {
+  return roster.flatMap(op => [op, ...(op.getSummons?.() || [])]);
+}
+
 function buildOperatorBar() {
   operatorBarEl.innerHTML = '';
   opCardCache = new Map();
-  for (const op of roster) {
+  for (const op of getBarUnits()) {
     const card = document.createElement('div');
     card.className = 'op-card';
     card.dataset.class = op.class;
+    const meta = op.isSummon ? `SUMMON · ${op.owner?.name ?? ''}` : `${op.class} · ${op.archetype}`;
+    const skillLine = op.isSummon
+      ? `${op.redeployTime}s redeploy`
+      : `${op.equippedSkill} · ${op.getEquippedSkillConfig()?.trigger ?? 'NONE'}`;
     card.innerHTML = `
       <div class="op-card-top">
         <span class="op-card-name">${op.name}</span>
         <span class="op-card-cost"></span>
       </div>
-      <div class="op-card-meta">${op.class} · ${op.archetype}</div>
+      <div class="op-card-meta">${meta}</div>
       <div class="op-skill-locked">
-        <span>${op.equippedSkill} · ${op.getEquippedSkillConfig()?.trigger ?? 'NONE'}</span>
+        <span>${skillLine}</span>
       </div>
       <div class="op-overlay-tag hidden"></div>
     `;
-    card.title = `${op.name} (${op.class} · ${op.archetype})`;
+    if (op.isSummon) {
+      card.style.borderColor = op.classColor || '#a3e635';
+      card.style.borderStyle = 'dashed';
+    }
+    card.title = op.isSummon ? `${op.name} (summoned by ${op.owner?.name})` : `${op.name} (${op.class} · ${op.archetype})`;
 
     // Decide at click time from live state, not from a stale render
     card.addEventListener('click', () => {
@@ -270,7 +292,7 @@ function buildOperatorBar() {
 // put while operators are deployed / retreated. Deployed cards are hidden, and
 // the remaining cards grow into the freed space.
 function layoutOperatorBar() {
-  const total = roster.length;
+  const total = getBarUnits().length; // includes summon cards so the arena doesn't jump
   if (!total) return;
   const cs = getComputedStyle(operatorBarEl);
   const minW = parseFloat(cs.getPropertyValue('--op-card-min')) || 124;
@@ -290,9 +312,11 @@ function getOperatorCardState(op) {
   const onCooldown = op.redeployRemaining > 0;
   const isDeployed = op.isDeployed;
   const canAfford = stageEngine.dp >= effCost;
+  const limitReached = stageEngine.isDeploymentFull();
+  const ownerAbsent = stageEngine.isSummonOwnerAbsent(op);
   return {
-    effCost, isBanned, onCooldown, isDeployed,
-    disabled: isPaused || isBanned || onCooldown || isDeployed || !canAfford
+    effCost, isBanned, onCooldown, isDeployed, limitReached, ownerAbsent,
+    disabled: isPaused || isBanned || onCooldown || isDeployed || !canAfford || limitReached || ownerAbsent
   };
 }
 
@@ -312,13 +336,28 @@ function selectOperatorCard(op) {
 
 function renderOperatorBar() {
   if (!stageEngine) return;
-  if (opCardCache.size !== roster.length || roster.some(op => !opCardCache.has(op))) {
+  const units = getBarUnits();
+  if (opCardCache.size !== units.length || units.some(op => !opCardCache.has(op))) {
     buildOperatorBar();
   }
 
-  for (const op of roster) {
+  for (const op of units) {
     const { el, costEl, overlayEl } = opCardCache.get(op);
     const s = getOperatorCardState(op);
+
+    // Summon cards exist only while the owner is on the field
+    if (op.isSummon) {
+      const display = s.ownerAbsent ? 'none' : '';
+      if (el.style.display !== display) el.style.display = display;
+      if (s.ownerAbsent) {
+        if (deployCandidate === op) {
+          deployCandidate = null;
+          pendingPlacement = null;
+          hideDirectionSelector();
+        }
+        continue;
+      }
+    }
 
     // Deployed operators are removed from the bar until they retreat or die
     el.classList.toggle('is-deployed', s.isDeployed);
@@ -338,6 +377,7 @@ function renderOperatorBar() {
     let color = '';
     if (s.isBanned) tag = 'BANNED';
     else if (s.onCooldown) tag = `${op.redeployRemaining.toFixed(1)}s`;
+    else if (s.limitReached) tag = 'LIMIT';
 
     overlayEl.classList.toggle('hidden', tag === '');
     if (overlayEl.textContent !== tag) overlayEl.textContent = tag;
@@ -407,13 +447,16 @@ function positionInspector() {
   const gap = 8;
   const margin = 8;
 
+  const tabW = 46; // the range-preview tab sticks out of one side
   const tileLeft = rect.left - arenaRect.left + selectedOperator.x * tileSize;
   const tileRight = tileLeft + tileSize;
   const tileMidY = rect.top - arenaRect.top + (selectedOperator.y + 0.5) * tileSize;
 
   let left = tileRight + gap;
-  if (left + w > arenaRect.width - margin) left = tileLeft - gap - w;
-  left = Math.max(margin, left);
+  let flip = false;
+  if (left + w + tabW > arenaRect.width - margin) { left = tileLeft - gap - w; flip = true; }
+  left = Math.max(flip ? margin + tabW : margin, left);
+  inspectorEl.classList.toggle('tab-left', flip);
 
   let top = tileMidY - h / 2;
   top = Math.max(margin, Math.min(top, arenaRect.height - h - margin));
@@ -449,7 +492,19 @@ function updateInspector() {
 
   const skillBtn = document.getElementById('btn-activate-skill');
   const retreatBtn = document.getElementById('btn-retreat-op');
-  if (sk) {
+  if (!sk) {
+    // Units without a skill (summons such as Mon3tr)
+    document.getElementById('insp-skill-label').textContent = op.isSummon ? `SUMMON · ${op.owner?.name ?? ''}` : 'NO SKILL';
+    document.getElementById('insp-sp-text').textContent = '—';
+    document.getElementById('insp-sp-fill').style.width = '0%';
+    setIconButton(skillBtn, '—', 'No skill', true);
+  } else if (SkillEffectEngine.isTieBroken(op, sk)) {
+    const tied = op.getTiedUnit?.();
+    document.getElementById('insp-skill-label').textContent = `${op.equippedSkill} (M${sk.mastery}) · ${sk.trigger}`;
+    document.getElementById('insp-sp-text').textContent = `TIED: deploy ${tied?.name ?? 'summon'}`;
+    document.getElementById('insp-sp-fill').style.width = '0%';
+    setIconButton(skillBtn, '⛓', `Tied to ${tied?.name ?? 'summon'}`, true);
+  } else {
     document.getElementById('insp-skill-label').textContent = `${op.equippedSkill} (M${sk.mastery}) · ${sk.trigger}`;
     if (op.skillActive && sk.toggle) {
       document.getElementById('insp-sp-text').textContent = 'ACTIVE (toggled)';
@@ -469,6 +524,17 @@ function updateInspector() {
     }
   }
   setIconButton(retreatBtn, '↩', 'Retreat', false);
+
+  // Skill range tab: enabled only if the equipped skill declares its own range.
+  // Looking is allowed while paused, so this is not routed through setIconButton.
+  const hasSkillRange = Boolean(op.getSkillRange?.());
+  const previewOn = showSkillRange && hasSkillRange;
+  rangeTabEl.disabled = !hasSkillRange;
+  rangeTabEl.classList.toggle('active', previewOn);
+  rangeTabEl.setAttribute('aria-pressed', String(previewOn));
+  rangeTabEl.title = !hasSkillRange
+    ? `${op.equippedSkill} does not change range`
+    : (showSkillRange ? `Hide ${op.equippedSkill} range preview` : `Preview ${op.equippedSkill} range`);
 
   positionInspector();
 }
@@ -553,6 +619,11 @@ document.getElementById('btn-cancel-deploy').addEventListener('click', cancelPla
 document.getElementById('btn-close-inspector').addEventListener('click', () => {
   selectedOperator = null;
   hideInspector();
+});
+
+rangeTabEl.addEventListener('click', () => {
+  showSkillRange = !showSkillRange;
+  updateInspector();
 });
 
 document.getElementById('btn-activate-skill').addEventListener('click', () => {
@@ -673,8 +744,8 @@ function gameLoop(now) {
   if (stageEngine) {
     if (dt > 0) {
       stageEngine.update(dt);
-      // Tick redeploy cooldowns
-      for (const op of roster) {
+      // Tick redeploy cooldowns (summons included)
+      for (const op of getBarUnits()) {
         if (!op.isDeployed && op.redeployRemaining > 0) {
           op.redeployRemaining = Math.max(0, op.redeployRemaining - dt);
         }
@@ -686,13 +757,22 @@ function gameLoop(now) {
     stageEngine.draw(ctx, tileSize, {
       deployCandidate,
       pendingPreviewOp: pendingPlacement ? pendingPlacement.op : null,
-      selectedOperator
+      selectedOperator,
+      // Preview only while the skill is off (once on, the normal range overlay IS the skill range)
+      skillRangeOp: showSkillRange && selectedOperator?.isDeployed && !selectedOperator.skillActive
+        ? selectedOperator : null
     });
 
     // Update HUD
     dpValueEl.textContent = stageEngine.dp;
     dpBarFillEl.style.width = `${stageEngine.dpTimer * 100}%`;
     lifeCounterEl.textContent = stageEngine.life;
+    const deployLimit = stageEngine.getDeploymentLimit();
+    deployPillEl.classList.toggle('hidden', deployLimit == null);
+    if (deployLimit != null) {
+      deployCounterEl.textContent = `${stageEngine.getDeployedCount()} / ${deployLimit}`;
+      deployPillEl.classList.toggle('full', stageEngine.isDeploymentFull());
+    }
     enemyCounterEl.textContent = stageEngine.stage.endless
       ? `${stageEngine.enemiesDefeated} (${stageEngine.enemies.length} ON MAP)`
       : `${stageEngine.enemiesDefeated} / ${stageEngine.getTotalWaves()}`;

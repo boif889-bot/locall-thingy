@@ -25,6 +25,9 @@ const SIZES = {
   MEDIUM: { weight: 4, cols: [9, 11],  rows: [6, 7], spawns: [[1, 3], [2, 5], [3, 2]],         goals: [[1, 5], [2, 4], [3, 1]], waves: [4, 7], enemies: [30, 60] },
   LARGE:  { weight: 3, cols: [12, 15], rows: [7, 9], spawns: [[1, 1], [2, 3], [3, 4], [4, 2]], goals: [[1, 3], [2, 4], [3, 3]], waves: [6, 10], enemies: [50, 100] }
 };
+// Deployment limit (max friendly units on the field at once), by map size.
+const DEPLOY_LIMITS = { SMALL: [8, 9], MEDIUM: [8, 10], LARGE: [10, 12] };
+const DEPLOY_LIMIT_FLOOR = 4;   // Challenge Mode never lowers it below this
 const BANNABLE = ['VANGUARD', 'GUARD', 'DEFENDER', 'SNIPER', 'CASTER', 'MEDIC', 'SUPPORTER', 'SPECIALIST'];
 
 // ───────────── Seed & RNG ─────────────
@@ -366,7 +369,7 @@ function generateAmbush(rng, map, roster) {
   return out;
 }
 
-function generateChallenge(rng, map) {
+function generateChallenge(rng, map, deploymentLimit) {
   const deployable = [];
   map.grid.forEach((row, y) => row.forEach((t, x) => { if (t === 1 || t === 2) deployable.push({ x, y }); }));
   const sealCount = Math.floor(deployable.length * rng.float(0.1, 0.2));
@@ -378,6 +381,10 @@ function generateChallenge(rng, map) {
   };
   if (rng.chance(0.6)) restrictions.bannedClasses = [rng.pick(BANNABLE)];
   if (rng.chance(0.35)) restrictions.dpCostMultiplier = { GLOBAL: rng.pick([1.15, 1.25]) };
+  // Drawn last so existing seeds keep the same sealed tiles / bans / multipliers
+  if (rng.chance(0.6)) {
+    restrictions.deploymentLimit = Math.max(DEPLOY_LIMIT_FLOOR, deploymentLimit - rng.int(1, 3));
+  }
   return restrictions;
 }
 
@@ -394,16 +401,19 @@ export class RandomOpsStage extends BaseStage {
     const roster = readRoster(makeRng(seed ^ 0x2c1b3c6d)); // its own stream: pool never changes the map
     const preplaced = generateAmbush(makeRng(seed ^ 0x51ed270b), map, roster);
     const { waves, waveCount } = generateWaves(makeRng(seed ^ 0x9e3779b9), map, roster, preplaced.length);
+    // Own stream, so the limit never changes the map, enemies or waves of a seed
+    const deploymentLimit = makeRng(seed ^ 0x3c6ef372).int(...DEPLOY_LIMITS[map.sizeName]);
 
     super({
       name: `Random Ops #${seed.toString(36).toUpperCase()}`,
       mode,
       startingDP: 12 + (map.spawns.length - 1) * 4 + (preplaced.length ? 4 : 0),
       maxLife: LIVES,
+      deploymentLimit,
       grid: map.grid,
       routes: map.routes,
       waves,
-      challengeRestrictions: generateChallenge(makeRng(seed ^ 0x7f4a7c15), map)
+      challengeRestrictions: generateChallenge(makeRng(seed ^ 0x7f4a7c15), map, deploymentLimit)
     });
     this.preplaced = preplaced;
     this.waveCount = waveCount;

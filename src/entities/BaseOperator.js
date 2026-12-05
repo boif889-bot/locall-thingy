@@ -105,8 +105,20 @@ export class BaseOperator {
 
   modifyAllyBlock(ally, block) { return block; }
 
-  getWorldRangeTiles() {
-    return this.range.map(({ x: rx, y: ry }) => {
+  // Local range declared by a skill (`skills.S2.range`), or null if the skill does
+  // not change the range. Operators with dynamic ranges can override this method.
+  getSkillRange(skillKey = this.equippedSkill) {
+    return this.skills[skillKey]?.range || null;
+  }
+
+  // World tiles the skill range would cover from the current position/facing.
+  getSkillRangeTiles(skillKey = this.equippedSkill) {
+    const range = this.getSkillRange(skillKey);
+    return range ? this.getWorldRangeTiles(range) : null;
+  }
+
+  getWorldRangeTiles(range = this.range) {
+    return range.map(({ x: rx, y: ry }) => {
       let dx = rx;
       let dy = ry;
       if (this.direction === 'DOWN') { dx = -ry; dy = rx; }

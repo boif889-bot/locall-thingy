@@ -26,6 +26,10 @@ const OPERATOR_FILES = [
   ['chen', 'Chen'],
   ['irene', 'Irene'],
   ['myrtle', 'Myrtle'],
+  ['ines', 'Ines'],
+  ['chongyue', 'Chongyue'],
+  ['lumen', 'Lumen'],
+  ['kaltsit', 'Kaltsit'],
 ];
 
 const ENEMY_FILES = [

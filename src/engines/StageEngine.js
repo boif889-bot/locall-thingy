@@ -115,7 +115,27 @@ export class StageEngine {
     return sealed.some(t => t.x === x && t.y === y);
   }
 
+  getDeploymentLimit() {
+    return this.stage.getDeploymentLimit ? this.stage.getDeploymentLimit() : null;
+  }
+
+  getDeployedCount() {
+    return this.operators.filter(o => !o.isDead).length;
+  }
+
+  isDeploymentFull() {
+    const limit = this.getDeploymentLimit();
+    return limit != null && this.getDeployedCount() >= limit;
+  }
+
+  // Summons (op.isSummon + op.owner) can only be placed while their owner is on the field.
+  isSummonOwnerAbsent(op) {
+    return Boolean(op.isSummon && !(op.owner?.isDeployed && !op.owner.isDead));
+  }
+
   canDeployOperatorAt(op, x, y) {
+    if (this.isSummonOwnerAbsent(op)) return false;
+    if (this.isDeploymentFull()) return false;
     if (this.isClassBanned(op.class)) return false;
     if (this.isTileSealed(x, y)) return false;
     if (this.operators.some(o => !o.isDead && o.x === x && o.y === y)) return false;
@@ -149,9 +169,13 @@ export class StageEngine {
     return true;
   }
 
-  retreatOperator(op, wasDefeated = false) {
+  // `refund = false` removes the unit without a DP refund (used for summons whose owner left).
+  retreatOperator(op, wasDefeated = false, refund = true) {
     const idx = this.operators.indexOf(op);
     if (idx === -1) return;
+
+    // Defeat-only hook (e.g. Mon3tr's Non-Damaging Restructuring), before the unit is removed
+    if (wasDefeated && typeof op.onDefeated === 'function') op.onDefeated();
 
     for (const enemy of op.blockedEnemies) {
       enemy.blockedBy = null;
@@ -163,16 +187,22 @@ export class StageEngine {
     op.skillActive = false;
     op.redeployRemaining = op.redeployTime;
 
-    if (!wasDefeated) {
+    if (!wasDefeated && refund) {
       // refundBasis 'BASE' (Charger without CHG-X) refunds from the un-scaled cost;
       // default 'CURRENT' refunds from the cost actually paid on this deployment.
       const basis = op.refundBasis === 'BASE'
         ? (op.deployedBaseCost || op.cost)
         : (op.deployedCost || op.cost);
-      const refund = Math.floor(basis * (op.refundDPOnRetreat ?? 0.5));
-      this.dp = Math.min(99, this.dp + refund);
+      const refundDp = Math.floor(basis * (op.refundDPOnRetreat ?? 0.5));
+      this.dp = Math.min(99, this.dp + refundDp);
     }
     op.onRetreat();
+
+    // An owner leaving (retreat or death) sends its summons back to the waiting zone:
+    // no refund, no defeat trigger, normal summon redeploy timer.
+    for (const summon of op.getSummons?.() || []) {
+      if (summon.isDeployed) this.retreatOperator(summon, false, false);
+    }
   }
 
   createEnemyInstance(enemyId, baseLevel = 0) {
@@ -480,6 +510,27 @@ export class StageEngine {
 
     // 2. Attack Range Overlay (Selected deployed operator or pending placement)
     const rangeOp = uiState.pendingPreviewOp || uiState.selectedOperator;
+
+    // 2a. Skill range preview (amber): where the range would reach once the skill is on
+    const skillOp = uiState.skillRangeOp;
+    if (skillOp && !uiState.pendingPreviewOp) {
+      const skillTiles = skillOp.getSkillRangeTiles?.();
+      if (skillTiles?.length) {
+        const baseSet = new Set(skillOp.getWorldRangeTiles().map(t => `${t.x},${t.y}`));
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+        for (const t of skillTiles) {
+          if (t.x < 0 || t.x >= cols || t.y < 0 || t.y >= rows) continue;
+          const isNew = !baseSet.has(`${t.x},${t.y}`);
+          ctx.fillStyle = isNew ? 'rgba(251, 191, 36, 0.28)' : 'rgba(251, 191, 36, 0.10)';
+          ctx.setLineDash(isNew ? [] : [5, 4]);
+          ctx.fillRect(t.x * tileSize + 2, t.y * tileSize + 2, tileSize - 4, tileSize - 4);
+          ctx.strokeRect(t.x * tileSize + 2, t.y * tileSize + 2, tileSize - 4, tileSize - 4);
+        }
+        ctx.setLineDash([]);
+      }
+    }
+
     if (rangeOp) {
       const tiles = rangeOp.getWorldRangeTiles();
       ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';

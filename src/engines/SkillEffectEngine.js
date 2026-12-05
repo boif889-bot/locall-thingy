@@ -56,9 +56,28 @@ export class SkillEffectEngine {
     }
   }
 
+  // "Tied" skills (skill config `tied: true` + operator `getTiedUnit()`): while the tied
+  // unit is off the field the skill ends, SP is 0 and SP cannot be gained.
+  static isTieBroken(op, skill = op.getEquippedSkillConfig()) {
+    if (!skill?.tied || typeof op.getTiedUnit !== 'function') return false;
+    const unit = op.getTiedUnit();
+    return !(unit && unit.isDeployed && !unit.isDead);
+  }
+
   static updateOperatorSkill(op, dt) {
     const skill = op.getEquippedSkillConfig();
     if (!skill) return;
+
+    if (this.isTieBroken(op, skill)) {
+      if (op.skillActive) {
+        op.skillActive = false;
+        op.skillTimer = 0;
+        op.sp = 0;
+        op.onSkillEnd();
+      }
+      op.sp = 0;
+      return;
+    }
 
     if (op.skillActive) {
       op.skillTimer -= dt;
@@ -98,6 +117,7 @@ export class SkillEffectEngine {
   static gainSp(op, amount, spTypes = ['ON_ATTACK', 'ON_HIT']) {
     const skill = op.getEquippedSkillConfig();
     if (!skill || op.skillActive || !spTypes.includes(skill.spType)) return false;
+    if (this.isTieBroken(op, skill)) return false;
 
     if (op.sp >= skill.spCost) {
       if (typeof op.onSpOverflow === 'function') op.onSpOverflow(amount);
@@ -117,6 +137,7 @@ export class SkillEffectEngine {
   static activateOperatorSkill(op) {
     const skill = op.getEquippedSkillConfig();
     if (!skill || op.skillActive || op.sp < skill.spCost) return false;
+    if (this.isTieBroken(op, skill)) return false;
 
     if (skill.duration > 0) {
       op.skillActive = true;

@@ -103,7 +103,8 @@ export class Haruka extends BaseOperator {
           name: 'The Fins of Summer',
           spType: 'PER_SECOND', spCost: 60, initSp: 48, duration: 40, trigger: 'MANUAL', mastery: 1,
           atkBonus: 0.45, intervalReduction: 0.6, sanctuaryMult: 1.8,
-          levitateDuration: 4, levitateDps: 0.70
+          levitateDuration: 4, levitateDps: 0.70,
+          range: RANGE_S3 // used by the skill range preview
         }
       }
     });

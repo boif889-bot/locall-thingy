@@ -39,6 +39,10 @@
           <span class="label">ENEMIES</span>
           <span id="enemy-counter" class="value">0 / 0</span>
         </div>
+        <div id="deploy-pill" class="stat-pill deploy hidden" title="Deployed units / deployment limit">
+          <span class="label">DEPLOY</span>
+          <span id="deploy-counter" class="value">0 / 0</span>
+        </div>
         <div class="stat-pill life">
           <span class="label">LIFE</span>
           <span id="life-counter" class="value">3</span>
@@ -73,6 +77,9 @@
 
       <!-- Deployed Operator Quick Panel -->
       <aside id="operator-inspector" class="hidden">
+        <button id="btn-range-preview" class="range-tab" title="Preview skill range" aria-label="Preview skill range" aria-pressed="false">
+          <span class="range-icon"></span>
+        </button>
         <div class="inspector-header">
           <div>
             <strong id="insp-name">Operator</strong>

@@ -10,8 +10,9 @@ import { SkillEffectEngine } from '../engines/SkillEffectEngine.js';
  *   S1 Power Shot      — 4 arrows at 130% ATK. If a charge is still stored it also spends one on
  *                        Power Volley: 5 arrows at 180%, 20% Stun (2 s) each. Stores 3 charges and
  *                        fires by itself once all 3 are full.
- *   S2 Aerial Aim      — 4.2 s. Takes off, 3 volleys (3/4/5 arrows) at 160% to all enemies in range,
- *                        lands with a 280% strike. Stores 3 charges; deploying her casts one for free.
+ *   S2 Aerial Aim      — 4.2 s. Takes off, 3 volleys (3/4/5 arrows) at 160% to all enemies in S2
+ *                        arrow range (3x3 starting 2 tiles ahead), lands with a 280% strike ahead.
+ *                        Stores 3 charges; deploying her casts one for free.
  *   S3 Dragon Piercer  — 3 s charge, then a piercing arrow: 320% Physical + 45% Arts splash,
  *                        pushes enemies. Stores 2 charges, starts with 1.
  *
@@ -36,6 +37,12 @@ import { SkillEffectEngine } from '../engines/SkillEffectEngine.js';
 const BASE_RANGE = [];
 for (let y = -1; y <= 1; y++) {
   for (let x = 0; x <= 2; x++) BASE_RANGE.push({ x, y });
+}
+
+// S2 Aerial Aim arrow range: 3 columns x 3 rows starting 2 tiles ahead (skips x = 0 and x = 1).
+const S2_RANGE = [];
+for (let y = -1; y <= 1; y++) {
+  for (let x = 2; x <= 4; x++) S2_RANGE.push({ x, y });
 }
 
 // ───────────────────────── Tunables ─────────────────────────
@@ -399,7 +406,8 @@ export class VioletMizutsuneOrchid extends BaseOperator {
         S2: {
           name: 'Aerial Aim',
           spType: 'PER_SECOND', spCost: 20, initSp: 15, duration: 4.2, trigger: 'MANUAL', mastery: 1,
-          maxCharges: 3, volleyArrows: [3, 4, 5], volleyMult: 1.6, landMult: 2.8
+          maxCharges: 3, volleyArrows: [3, 4, 5], volleyMult: 1.6, landMult: 2.8,
+          range: S2_RANGE // arrow range; used by the skill range preview
         },
         S3: {
           name: 'Dragon Piercer',
@@ -493,6 +501,7 @@ export class VioletMizutsuneOrchid extends BaseOperator {
     this.attackTimer = 0;
     this.airborne = false;
     this.landed = true;
+    this.range = this.baseRange;
     this.freeCast = false;
     this.busyUntil = 0;
     this.coatingStarted = false;
@@ -705,6 +714,7 @@ export class VioletMizutsuneOrchid extends BaseOperator {
     if (this.equippedSkill === 'S2') {
       if (!this.landed) this.land(this.skills.S2);
       this.airborne = false;
+      this.range = this.baseRange;
       this.attackTimer = 0;
     } else if (this.equippedSkill === 'S3') {
       this.attackTimer = 0;
@@ -800,6 +810,7 @@ export class VioletMizutsuneOrchid extends BaseOperator {
   startAim() {
     this.airborne = true;
     this.landed = false;
+    this.range = S2_RANGE;
     this.aimT = 0;
     this.aimStep = 0;
     this.aimAtk = this.atk; // snapshot
@@ -817,7 +828,7 @@ export class VioletMizutsuneOrchid extends BaseOperator {
     if (!this.landed && this.aimT >= AIM_LAND_TIME) this.land(cfg);
   }
 
-  // Each arrow is one damage instance on every enemy in range at that moment.
+  // Each arrow is one damage instance on every enemy in S2_RANGE at that moment.
   aimVolley(count, cfg, volleyIdx = 0) {
     const airOrigin = { x: this.x, y: this.y - AIM_HOVER_LIFT };
     const targetsNow = CombatEngine.getEnemiesInRange(this);
@@ -830,6 +841,7 @@ export class VioletMizutsuneOrchid extends BaseOperator {
 
     for (let i = 0; i < count; i++) {
       this.later(i * AIM_ARROW_GAP, () => {
+        if (!this.airborne) return;
         const enemies = CombatEngine.getEnemiesInRange(this);
         const curve = (i - (count - 1) * 0.5) * 0.12;
         const color = volleyIdx === 2 ? C_PINK : C_PURPLE;
@@ -854,10 +866,11 @@ export class VioletMizutsuneOrchid extends BaseOperator {
     }
   }
 
-  // Final strike on the column of tiles in front of her.
+  // Final strike on the column of tiles in front of her (x = 1, y = -1..1, not S2_RANGE).
   land(cfg) {
     this.landed = true;
     this.airborne = false;
+    this.range = this.baseRange;
     this.attackTimer = 0;
 
     const tiles = [-1, 0, 1].map(y => {

@@ -392,6 +392,11 @@ function renderInfo() {
       : `Grid ${stage.cols} × ${stage.rows} · Waves ${stage.waves.length}`,
     `Starting DP ${stage.startingDP} · Life ${stage.maxLife}`
   ];
+  const deployLimit = stage.getDeploymentLimit?.();
+  if (deployLimit != null) {
+    const lowered = state.mode === 'CHALLENGE' && deployLimit < stage.deploymentLimit;
+    lines.push(`Deployment limit ${deployLimit}${lowered ? ` (normally ${stage.deploymentLimit})` : ''}`);
+  }
 
   if (state.mode === 'CHALLENGE') {
     const cr = stage.challengeRestrictions || {};
